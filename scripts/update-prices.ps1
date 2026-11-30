@@ -33,7 +33,7 @@ $lines.Add("}")
 
 # 3. Write only auxForever_AppData.toc and prices.lua
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-$toc = "## Interface: 16001`n## Title: auxForever AppData`n## Notes: Local hourly price table.`n## Version: 1.0.0`n## OptionalDeps: auxForever`n`nprices.lua`n"
+$toc = "## Interface: 16001`n## Title: auxForever AppData`n## Notes: Local hourly price table.`n## Version: 1.0.0`n`nprices.lua`n"
 [System.IO.File]::WriteAllText((Join-Path $OutDir "auxForever_AppData.toc"), $toc, (New-Object System.Text.UTF8Encoding $false))
 [System.IO.File]::WriteAllLines((Join-Path $OutDir "prices.lua"), $lines, (New-Object System.Text.UTF8Encoding $false))
 Write-Host "Updated $([int]$data.n) items for $Region/$Market. Type /reload in WoW."
