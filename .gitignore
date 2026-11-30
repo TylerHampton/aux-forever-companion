@@ -1,0 +1,10 @@
+bin/
+obj/
+out/
+dist/
+__pycache__/
+*.pyc
+*.user
+*.suo
+*.tmp
+.vs/

@@ -1,0 +1,50 @@
+<Window x:Class="AuxForeverCompanion.App.InfoDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        Width="560"
+        SizeToContent="Height"
+        Background="#1A1A1A"
+        Foreground="#EBEBEB"
+        FontFamily="Segoe UI"
+        FontSize="12">
+    <Border BorderBrush="#000000" BorderThickness="1" Background="#1A1A1A">
+        <StackPanel>
+            <!-- Top Band -->
+            <Border Background="#101010" BorderBrush="#000000" BorderThickness="0,0,0,1" Padding="14,9" MouseDown="Header_MouseDown">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="Close" Click="Close_Click"
+                            Background="#2A2A2A" Foreground="#EBEBEB" BorderBrush="#000000" BorderThickness="1"
+                            Padding="10,3" Cursor="Hand" FontSize="12"/>
+                    <TextBlock x:Name="TitleText" Text="Details" Foreground="#E5BE5B"
+                               FontWeight="SemiBold" VerticalAlignment="Center" FontSize="12"/>
+                </DockPanel>
+            </Border>
+
+            <!-- Body -->
+            <StackPanel Margin="16,14">
+                <TextBlock x:Name="IntroText" TextWrapping="Wrap" Foreground="#A8A8A8" Margin="0,0,0,10" LineHeight="18"/>
+
+                <Border x:Name="CodePanel" Background="#0C0C0C" BorderBrush="#404040" BorderThickness="1" Padding="10" Margin="0,0,0,10">
+                    <TextBox x:Name="CodeBox"
+                             IsReadOnly="True"
+                             TextWrapping="Wrap"
+                             AcceptsReturn="True"
+                             Background="Transparent"
+                             Foreground="#EBEBEB"
+                             BorderThickness="0"
+                             FontFamily="Consolas"
+                             FontSize="12"
+                             MaxHeight="240"
+                             VerticalScrollBarVisibility="Auto"/>
+                </Border>
+
+                <TextBlock x:Name="FootnoteText" TextWrapping="Wrap" Foreground="#4DCC66" Margin="0,0,0,10" Visibility="Collapsed"/>
+
+                <WrapPanel x:Name="ActionPanel" Orientation="Horizontal" HorizontalAlignment="Left"/>
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>

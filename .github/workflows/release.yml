@@ -1,0 +1,62 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Version tag to publish (for example v1.0.0)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Python publisher unit tests
+        run: python -m unittest discover -s publisher -v
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Run C# core security and unit tests
+        run: dotnet run --project src/AuxForeverCompanion.Tests -c Release
+
+      - name: Build single-file auxForeverCompanion.exe (net48)
+        run: dotnet build src/AuxForeverCompanion.App/AuxForeverCompanion.App.csproj -c Release -o out
+
+      - name: Compute SHA-256 checksum
+        id: hash
+        shell: pwsh
+        run: |
+          $exe = "out/auxForeverCompanion.exe"
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  auxForeverCompanion.exe" | Set-Content -Path "out/SHA256SUMS.txt" -Encoding ascii
+          "sha256=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          $tag = if ("${{ github.event.inputs.tag }}" -ne "") { "${{ github.event.inputs.tag }}" } else { "${{ github.ref_name }}" }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.hash.outputs.tag }}"
+          $sha = "${{ steps.hash.outputs.sha256 }}"
+          $notes = @"
+          Built automatically by GitHub Actions from public source code.
+
+          - File: ``auxForeverCompanion.exe`` (portable single executable, no Administrator prompt, no auto-updater)
+          - SHA-256: ``$sha``
+          - Verify in PowerShell: ``Get-FileHash .\auxForeverCompanion.exe -Algorithm SHA256``
+          - VirusTotal lookup: https://www.virustotal.com/gui/file/$sha
+          "@
+          gh release create $tag out/auxForeverCompanion.exe out/SHA256SUMS.txt --title "auxForever Companion $tag" --notes $notes --prerelease

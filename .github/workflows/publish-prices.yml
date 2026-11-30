@@ -1,0 +1,56 @@
+name: Publish Hourly Prices
+
+on:
+  schedule:
+    # Runs once every hour at :17 past the hour (UTC).
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      regions:
+        description: 'Optional comma-separated regions (blank = all: us,eu,kr,tw)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-prices
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source code (main)
+        uses: actions/checkout@v4
+
+      - name: Run publisher unit tests
+        run: python3 -m unittest discover -s publisher -v
+
+      - name: Load existing published data and 14-day history state (if data branch exists)
+        run: |
+          mkdir -p dist/data
+          if git ls-remote --exit-code --heads origin data >/dev/null 2>&1; then
+            git fetch --depth=1 origin data
+            git archive origin/data | tar -x -C dist/data
+          fi
+
+      - name: Fetch hourly Blizzard Forever AH snapshots (US, EU, KR, TW)
+        env:
+          BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
+          BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
+          PUBLISH_REGIONS: ${{ github.event.inputs.regions }}
+        run: python3 publisher/fetch_prices.py dist/data dist/data/_state
+
+      - name: Publish single-commit orphan data branch (keeps git history tiny)
+        run: |
+          cd dist/data
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -q --orphan data
+          git add -A
+          git commit -q -m "Update hourly WoW Forever AH prices ($(date -u '+%Y-%m-%d %H:%M UTC'))"
+          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          git push -q --force origin data:data

@@ -1,0 +1,16 @@
+# Security Model & Threat Analysis
+
+This document lists the concrete ways a World of Warcraft companion app could harm a player and the code-level controls in `auxForever Companion` that prevent them.
+
+| Threat | Control in this repository | Where to verify |
+|---|---|---|
+| Uploading user files, tokens, or `WTF` / `SavedVariables` | `PriceFetcher` allows only HTTPS `GET` requests to `https://raw.githubusercontent.com/TylerHampton/aux-forever-companion/data/`, disables cookies, and blocks redirects. `LuaWriter` explicitly throws on any path containing `WTF` or `SavedVariables`. | `src/AuxForeverCompanion.Core/PriceFetcher.cs`, `src/AuxForeverCompanion.Core/LuaWriter.cs` |
+| Injecting malicious WoW Lua code through price downloads | Downloaded files are parsed by `StrictJson`, which rejects strings, floats, negative prices, unsafe slugs, and item count mismatches. `LuaWriter` formats only validated integers into a fixed static table template. | `src/AuxForeverCompanion.Core/StrictJson.cs`, `src/AuxForeverCompanion.Core/LuaWriter.cs` |
+| Background cryptomining or compute drain | Default **Zero-Background Hourly** mode uses a user-level Windows Task Scheduler entry (`--once`) that runs for ~1 second per hour and exits completely (0% CPU, 0 MB RAM while playing). | `src/AuxForeverCompanion.Core/TaskSchedulerHelper.cs`, `src/AuxForeverCompanion.App/App.xaml.cs` |
+| Silent bait-and-switch updates | No auto-updater code exists in the app. Every release is compiled cleanly by GitHub Actions from public source. | `.github/workflows/build-and-test.yml`, `.github/workflows/release.yml` |
+| Privilege escalation / Admin access | `app.manifest` sets `requestedExecutionLevel level="asInvoker"`. Task Scheduler runs strictly under the current user without `/RL HIGHEST`. | `src/AuxForeverCompanion.App/app.manifest`, `src/AuxForeverCompanion.Core/TaskSchedulerHelper.cs` |
+| Blizzard anti-cheat (Warden) violations | The app never inspects running processes, never reads WoW memory, never modifies game executables, and never sends input. | Entire `src/` tree |
+
+## Reporting a security issue
+
+Please open a private security advisory on GitHub or report it via the repository Issues tab with reproduction steps.
