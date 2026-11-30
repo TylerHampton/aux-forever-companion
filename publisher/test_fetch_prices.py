@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Unit tests for publisher/fetch_prices.py."""
+
+import unittest
+
+from fetch_prices import (
+    MAX_POINTS,
+    aggregate_auctions,
+    compute_market_price,
+    compute_weighted_median,
+    slugify_house,
+    update_history_state,
+)
+
+
+class FetchPricesTest(unittest.TestCase):
+    def test_market_price_ignores_single_cheap_outlier(self):
+        # 1 outlier at 1c + 200 units at 100c: 5% of 201 = 11 units, middle = 6th unit -> 100c
+        market, lowest, total = compute_market_price([(1, 1), (100, 200)])
+        self.assertEqual(market, 100)
+        self.assertEqual(lowest, 1)
+        self.assertEqual(total, 201)
+
+    def test_market_price_matches_auxforever_linen_cloth_case(self):
+        # Matches docs/price-data.md build 4 check: cheapest 5% middle unit price
+        entries = [(23, 296), (24, 300), (30, 1000), (36, 1004)]
+        market, lowest, total = compute_market_price(entries)
+        self.assertEqual(total, 2600)
+        self.assertEqual(lowest, 23)
+        # 5% of 2600 = 130, middle = 65 -> falls inside the 296 units at 23c
+        self.assertEqual(market, 23)
+
+    def test_weighted_median_favors_recent_days(self):
+        # 14 days old at 1000c (weight 0.25), yesterday at 100c (weight 1.0) -> 100c
+        usual = compute_weighted_median([(100, 100), (86, 1000)])
+        self.assertEqual(usual, 100)
+
+    def test_aggregate_combines_regular_and_commodities_and_skips_bid_only(self):
+        regular = [
+            {"id": 1, "item": {"id": 8180}, "quantity": 1, "buyout": 1500},
+            {"id": 2, "item": {"id": 8180}, "quantity": 1, "bid": 500},  # bid-only
+            {"id": 3, "item": {"id": 4575, "bonus_lists": [12726]}, "quantity": 1, "buyout": 11500},
+        ]
+        commodities = [
+            {"id": 10, "item": {"id": 2589}, "quantity": 50, "unit_price": 23},
+            {"id": 11, "item": {"id": 2589}, "quantity": 150, "unit_price": 25},
+        ]
+        prices, stats = aggregate_auctions(regular, commodities)
+        self.assertEqual(stats["bid_only_skipped"], 1)
+        self.assertEqual(stats["bonus_list_auctions"], 1)
+        self.assertEqual(prices[8180], (1500, 1500, 1))
+        self.assertEqual(prices[2589], (23, 23, 200))
+
+    def test_history_state_rolls_days_keeps_14_and_forgets_old(self):
+        state = {}
+        day1 = 20000 * 86400 + 3600
+        out1 = update_history_state(state, {2589: (25, 22, 100), 9999: (500, 500, 1)}, day1)
+        # Day 1: usual equals today's market, complete days = 1
+        self.assertEqual(out1["2589"], [25, 22, 25, 100, 1])
+
+        # Day 2: price crashes to 10c today; usual stays anchored at yesterday's 25c, days = 2
+        day2 = 20001 * 86400 + 3600
+        out2 = update_history_state(state, {2589: (10, 9, 50)}, day2)
+        self.assertEqual(out2["2589"], [10, 9, 25, 50, 2])
+        # Unseen item 9999 still carries yesterday's price with 0 units today
+        self.assertEqual(out2["9999"], [500, 500, 500, 0, 1])
+
+        # Advance 20 days of updates on 2589: caps at MAX_POINTS (14)
+        for offset in range(2, 20):
+            ts = (20000 + offset) * 86400 + 3600
+            out = update_history_state(state, {2589: (30 + offset, 30, 40)}, ts)
+        self.assertEqual(len(state["items"]["2589"]["points"]), MAX_POINTS)
+        self.assertEqual(out["2589"][4], MAX_POINTS)
+
+        # Jump 100 days later: 9999 (unseen > 90 days) is forgotten
+        far_future = (20000 + 120) * 86400 + 3600
+        out_far = update_history_state(state, {2589: (40, 40, 10)}, far_future)
+        self.assertNotIn("9999", out_far)
+        self.assertIn("2589", out_far)
+
+    def test_slugify_known_and_unknown_houses(self):
+        self.assertEqual(slugify_house(111, "Alliance Auction House")[0], "normal-alliance")
+        self.assertEqual(slugify_house(125, "Blackwater Auction House")[0], "rppvp-neutral")
+        slug, label, ruleset, faction = slugify_house(999, "Future Horde House")
+        self.assertEqual(slug, "house-999")
+        self.assertEqual(faction, "horde")
+        self.assertEqual(ruleset, "unknown")
+        self.assertIn("999", label)
+
+
+if __name__ == "__main__":
+    unittest.main()

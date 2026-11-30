@@ -1,0 +1,55 @@
+name: Build and Test
+
+on:
+  push:
+    branches: ['main', 'gemini/**', 'claude/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-publisher:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Python publisher unit tests
+        run: python3 -m unittest discover -s publisher -v
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Run C# core security and unit tests
+        run: dotnet run --project src/AuxForeverCompanion.Tests -c Release
+
+      - name: Build single-file auxForeverCompanion.exe (net48)
+        run: dotnet build src/AuxForeverCompanion.App/AuxForeverCompanion.App.csproj -c Release -o out
+
+      - name: Verify single executable and compute SHA-256
+        shell: pwsh
+        run: |
+          $exe = "out/auxForeverCompanion.exe"
+          if (-not (Test-Path $exe)) { throw "Expected executable missing: $exe" }
+          $sizeKB = [math]::Round((Get-Item $exe).Length / 1KB, 1)
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  auxForeverCompanion.exe" | Set-Content -Path "out/SHA256SUMS.txt" -Encoding ascii
+          Write-Host "Built auxForeverCompanion.exe ($sizeKB KB)"
+          Write-Host "SHA-256: $hash"
+          Get-ChildItem out
+
+      - name: Upload Windows Companion Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: auxForeverCompanion-windows
+          path: |
+            out/auxForeverCompanion.exe
+            out/SHA256SUMS.txt
+          if-no-files-found: error

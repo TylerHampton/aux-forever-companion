@@ -1,0 +1,702 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using AuxForeverCompanion.Core;
+using Drawing = System.Drawing;
+using Forms = System.Windows.Forms;
+using MediaColor = System.Windows.Media.Color;
+
+namespace AuxForeverCompanion.App
+{
+    public partial class MainWindow : Window
+    {
+        private static readonly ManifestMarket[] DefaultMarkets =
+        {
+            new ManifestMarket { Slug = "normal-alliance", Label = "Normal - Alliance" },
+            new ManifestMarket { Slug = "normal-horde",    Label = "Normal - Horde" },
+            new ManifestMarket { Slug = "pvp-alliance",    Label = "PvP - Alliance" },
+            new ManifestMarket { Slug = "pvp-horde",       Label = "PvP - Horde" },
+            new ManifestMarket { Slug = "rp-alliance",     Label = "RP - Alliance" },
+            new ManifestMarket { Slug = "rp-horde",        Label = "RP - Horde" },
+            new ManifestMarket { Slug = "rppvp-alliance",  Label = "RP-PvP - Alliance" },
+            new ManifestMarket { Slug = "rppvp-horde",     Label = "RP-PvP - Horde" },
+            new ManifestMarket { Slug = "normal-neutral",  Label = "Normal - Blackwater" },
+            new ManifestMarket { Slug = "pvp-neutral",     Label = "PvP - Blackwater" }
+        };
+
+        private readonly PriceFetcher _fetcher = new PriceFetcher();
+        private readonly SyncEngine _engine;
+        private readonly DispatcherTimer _meterTimer;
+        private readonly DispatcherTimer _trayHourlyTimer;
+
+        private AppConfig _config;
+        private ManifestData _manifest;
+        private bool _isLoadingUi = true;
+        private bool _isSyncing;
+        private bool _forceQuit;
+
+        private DateTime _lastCpuSampleTime = DateTime.UtcNow;
+        private TimeSpan _lastCpuTotalTime = TimeSpan.Zero;
+        private Forms.NotifyIcon _trayIcon;
+        private Drawing.Icon _generatedIcon;
+
+        public MainWindow()
+        {
+            InitializeComponent();
+            VersionBadge.Text = "v" + App.AppVersion;
+
+            _engine = new SyncEngine(_fetcher, App.AppVersion);
+            _config = AppConfig.Load();
+
+            try
+            {
+                _lastCpuTotalTime = Process.GetCurrentProcess().TotalProcessorTime;
+            }
+            catch { }
+
+            _meterTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            _meterTimer.Tick += MeterTimer_Tick;
+
+            _trayHourlyTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(1) };
+            _trayHourlyTimer.Tick += async (s, e) => await RunUpdateAsync(forceRefresh: false);
+
+            Loaded += MainWindow_Loaded;
+            Closing += MainWindow_Closing;
+            Closed += MainWindow_Closed;
+        }
+
+        private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
+        {
+            ApplyConfigToUi();
+            _isLoadingUi = false;
+            _meterTimer.Start();
+            UpdateProcessMeter();
+            await LoadManifestQuietlyAsync();
+        }
+
+        private void ApplyConfigToUi()
+        {
+            WowFolderBox.Text = string.IsNullOrEmpty(_config.WowForeverFolder)
+                ? "(Not found yet - click Browse...)"
+                : _config.WowForeverFolder;
+            RefreshFolderStatus();
+
+            SelectRegionInCombo(_config.Region);
+            RenderMarketChips();
+            ApplyRunModeVisuals(_config.RunMode, applySystemSideEffect: false);
+            RefreshLastSyncSummaries();
+            RefreshLogBox();
+        }
+
+        private void RefreshFolderStatus()
+        {
+            if (AppConfig.IsValidWowForeverFolder(_config.WowForeverFolder))
+            {
+                FolderStatusText.Text = "WoW Forever folder found";
+                FolderStatusText.Foreground = new SolidColorBrush(MediaColor.FromRgb(0x4D, 0xCC, 0x66));
+            }
+            else
+            {
+                FolderStatusText.Text = "Select your _forever_ folder";
+                FolderStatusText.Foreground = new SolidColorBrush(MediaColor.FromRgb(0xF0, 0x94, 0x3C));
+            }
+        }
+
+        private void SelectRegionInCombo(string region)
+        {
+            for (int i = 0; i < RegionCombo.Items.Count; i++)
+            {
+                var item = RegionCombo.Items[i] as ComboBoxItem;
+                if (item != null && string.Equals(item.Tag as string, region, StringComparison.OrdinalIgnoreCase))
+                {
+                    RegionCombo.SelectedIndex = i;
+                    return;
+                }
+            }
+            RegionCombo.SelectedIndex = 0;
+        }
+
+        private IList<ManifestMarket> GetMarketsForCurrentRegion()
+        {
+            if (_manifest != null && _manifest.Regions != null)
+            {
+                List<ManifestMarket> list;
+                if (_manifest.Regions.TryGetValue(_config.Region, out list) && list.Count > 0)
+                    return list;
+            }
+            return DefaultMarkets;
+        }
+
+        private void RenderMarketChips()
+        {
+            MarketsPanel.Children.Clear();
+            var available = GetMarketsForCurrentRegion();
+            var selected = new HashSet<string>(_config.Markets, StringComparer.Ordinal);
+
+            for (int i = 0; i < available.Count; i++)
+            {
+                var market = available[i];
+                bool isOn = selected.Contains(market.Slug);
+
+                var btn = new Button
+                {
+                    Content = market.Label,
+                    Tag = market.Slug,
+                    Padding = new Thickness(8, 4, 8, 4),
+                    Margin = new Thickness(0, 0, 6, 6),
+                    Cursor = Cursors.Hand,
+                    FontSize = 11.5,
+                    Background = new SolidColorBrush(isOn ? MediaColor.FromRgb(0x2A, 0x23, 0x12) : MediaColor.FromRgb(0x1C, 0x1C, 0x1C)),
+                    Foreground = new SolidColorBrush(isOn ? MediaColor.FromRgb(0xF2, 0xD4, 0x8A) : MediaColor.FromRgb(0xA8, 0xA8, 0xA8)),
+                    BorderBrush = new SolidColorBrush(isOn ? MediaColor.FromRgb(0xE5, 0xBE, 0x5B) : MediaColor.FromRgb(0x30, 0x30, 0x30)),
+                    BorderThickness = new Thickness(1)
+                };
+                btn.Click += MarketChip_Click;
+                MarketsPanel.Children.Add(btn);
+            }
+
+            SelectedCountText.Text = _config.Markets.Count + " selected";
+        }
+
+        private void MarketChip_Click(object sender, RoutedEventArgs e)
+        {
+            var btn = sender as Button;
+            if (btn == null) return;
+            string slug = btn.Tag as string;
+            if (string.IsNullOrEmpty(slug)) return;
+
+            if (_config.Markets.Contains(slug))
+            {
+                if (_config.Markets.Count <= 1)
+                    return; // Always keep at least one market selected.
+                _config.Markets.Remove(slug);
+            }
+            else
+            {
+                _config.Markets.Add(slug);
+            }
+            _config.Save();
+            RenderMarketChips();
+        }
+
+        private void RegionCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_isLoadingUi) return;
+            var item = RegionCombo.SelectedItem as ComboBoxItem;
+            string region = item != null ? (item.Tag as string) : "us";
+            if (!StrictJson.IsSafeRegion(region)) return;
+
+            _config.Region = region;
+            // Ensure selected markets still exist in the chosen region if manifest is loaded.
+            var available = GetMarketsForCurrentRegion();
+            var validSlugs = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < available.Count; i++)
+                validSlugs.Add(available[i].Slug);
+
+            var kept = new List<string>();
+            for (int i = 0; i < _config.Markets.Count; i++)
+            {
+                if (validSlugs.Contains(_config.Markets[i]))
+                    kept.Add(_config.Markets[i]);
+            }
+            if (kept.Count == 0 && available.Count > 0)
+                kept.Add(available[0].Slug);
+
+            _config.Markets = kept;
+            _config.Save();
+            RenderMarketChips();
+        }
+
+        private void BrowseFolder_Click(object sender, RoutedEventArgs e)
+        {
+            using (var dlg = new Forms.FolderBrowserDialog())
+            {
+                dlg.Description = "Select your World of Warcraft\\_forever_ folder";
+                if (Directory.Exists(_config.WowForeverFolder))
+                    dlg.SelectedPath = _config.WowForeverFolder;
+
+                if (dlg.ShowDialog() == Forms.DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
+                {
+                    string picked = dlg.SelectedPath.Trim();
+                    // Convenience: if the user picked the parent "World of Warcraft" folder, step into _forever_ automatically.
+                    string nestedForever = Path.Combine(picked, "_forever_");
+                    if (Directory.Exists(nestedForever))
+                        picked = nestedForever;
+
+                    _config.WowForeverFolder = picked;
+                    _config.Save();
+                    WowFolderBox.Text = picked;
+                    RefreshFolderStatus();
+                }
+            }
+        }
+
+        private void ModeScheduler_Click(object sender, MouseButtonEventArgs e)
+        {
+            ApplyRunModeVisuals(RunModes.Scheduler, applySystemSideEffect: true);
+        }
+
+        private void ModeManual_Click(object sender, MouseButtonEventArgs e)
+        {
+            ApplyRunModeVisuals(RunModes.Manual, applySystemSideEffect: true);
+        }
+
+        private void ModeTray_Click(object sender, MouseButtonEventArgs e)
+        {
+            ApplyRunModeVisuals(RunModes.Tray, applySystemSideEffect: true);
+        }
+
+        private void ApplyRunModeVisuals(string mode, bool applySystemSideEffect)
+        {
+            mode = RunModes.Normalize(mode);
+            _config.RunMode = mode;
+
+            SetCardState(ModeSchedulerCard, mode == RunModes.Scheduler);
+            SetCardState(ModeManualCard, mode == RunModes.Manual);
+            SetCardState(ModeTrayCard, mode == RunModes.Tray);
+
+            string note = string.Empty;
+            if (mode == RunModes.Scheduler)
+            {
+                if (applySystemSideEffect)
+                {
+                    string exePath = Assembly.GetExecutingAssembly().Location;
+                    var res = TaskSchedulerHelper.EnableHourlyTask(exePath);
+                    note = res.Ok
+                        ? "Scheduled task " + TaskSchedulerHelper.TaskName + " is active under your normal user (no Admin). Close this window anytime: 0% CPU and 0 MB RAM while you play."
+                        : "Could not register scheduled task (" + res.Message + "). You can still update manually.";
+                }
+                else
+                {
+                    bool active = TaskSchedulerHelper.IsHourlyTaskEnabled();
+                    note = active
+                        ? "Scheduled task " + TaskSchedulerHelper.TaskName + " is active under your normal user (no Admin). Close this window anytime: 0% CPU and 0 MB RAM while you play."
+                        : "Click this card or Update Prices Now to activate the user-level hourly Windows Task Scheduler job (no Admin).";
+                }
+                CloseNoteText.Text = " (0 MB once closed)";
+                DisableTrayMode();
+            }
+            else if (mode == RunModes.Manual)
+            {
+                if (applySystemSideEffect)
+                    TaskSchedulerHelper.DisableHourlyTask();
+                note = "No scheduled task and no tray process. Nothing runs in the background ever. Double-click the app whenever you want fresh prices.";
+                CloseNoteText.Text = " (exits completely on close)";
+                DisableTrayMode();
+            }
+            else
+            {
+                if (applySystemSideEffect)
+                    TaskSchedulerHelper.DisableHourlyTask();
+                note = "Closing this window minimizes to your Windows system tray and checks once an hour. Right-click the tray icon and choose Quit to exit completely.";
+                CloseNoteText.Text = " (minimizes to tray)";
+                EnableTrayMode();
+            }
+
+            ModeDetailText.Text = note;
+            if (applySystemSideEffect)
+                _config.Save();
+        }
+
+        private static void SetCardState(Border card, bool selected)
+        {
+            card.Background = new SolidColorBrush(selected ? MediaColor.FromRgb(0x2A, 0x23, 0x12) : MediaColor.FromRgb(0x1C, 0x1C, 0x1C));
+            card.BorderBrush = new SolidColorBrush(selected ? MediaColor.FromRgb(0xE5, 0xBE, 0x5B) : MediaColor.FromRgb(0x30, 0x30, 0x30));
+        }
+
+        private void EnableTrayMode()
+        {
+            if (_trayIcon == null)
+            {
+                _generatedIcon = BuildSmallGoldIcon();
+                var menu = new Forms.ContextMenuStrip();
+                menu.Items.Add("Open auxForever Companion", null, (s, e) => RestoreFromTray());
+                menu.Items.Add("Update Prices Now", null, async (s, e) => await RunUpdateAsync(forceRefresh: false));
+                menu.Items.Add("-");
+                menu.Items.Add("Quit", null, (s, e) =>
+                {
+                    _forceQuit = true;
+                    Application.Current.Shutdown();
+                });
+
+                _trayIcon = new Forms.NotifyIcon
+                {
+                    Icon = _generatedIcon,
+                    Text = "auxForever Companion",
+                    ContextMenuStrip = menu,
+                    Visible = true
+                };
+                _trayIcon.DoubleClick += (s, e) => RestoreFromTray();
+            }
+            else
+            {
+                _trayIcon.Visible = true;
+            }
+            _trayHourlyTimer.Start();
+        }
+
+        private void DisableTrayMode()
+        {
+            _trayHourlyTimer.Stop();
+            if (_trayIcon != null)
+                _trayIcon.Visible = false;
+        }
+
+        private void RestoreFromTray()
+        {
+            Show();
+            WindowState = WindowState.Normal;
+            Activate();
+            _meterTimer.Start();
+            UpdateProcessMeter();
+        }
+
+        private static Drawing.Icon BuildSmallGoldIcon()
+        {
+            using (var bmp = new Drawing.Bitmap(16, 16))
+            using (var g = Drawing.Graphics.FromImage(bmp))
+            using (var bg = new Drawing.SolidBrush(Drawing.Color.FromArgb(0x27, 0x20, 0x12)))
+            using (var border = new Drawing.Pen(Drawing.Color.FromArgb(0xE5, 0xBE, 0x5B)))
+            using (var fg = new Drawing.SolidBrush(Drawing.Color.FromArgb(0xE5, 0xBE, 0x5B)))
+            using (var font = new Drawing.Font("Segoe UI", 9f, Drawing.FontStyle.Bold, Drawing.GraphicsUnit.Point))
+            {
+                g.FillRectangle(bg, 0, 0, 15, 15);
+                g.DrawRectangle(border, 0, 0, 15, 15);
+                g.DrawString("a", font, fg, 3f, 0f);
+                return Drawing.Icon.FromHandle(bmp.GetHicon());
+            }
+        }
+
+        private async Task LoadManifestQuietlyAsync()
+        {
+            try
+            {
+                _manifest = await _engine.FetchManifestAsync();
+                RenderMarketChips();
+            }
+            catch
+            {
+                // Manifest may not exist yet before the first hourly publisher run; default market list remains usable.
+            }
+        }
+
+        private async void UpdateNow_Click(object sender, RoutedEventArgs e)
+        {
+            await RunUpdateAsync(forceRefresh: true);
+        }
+
+        private async Task RunUpdateAsync(bool forceRefresh)
+        {
+            if (_isSyncing) return;
+            _isSyncing = true;
+            UpdateButton.IsEnabled = false;
+            ProgressPanel.Visibility = Visibility.Visible;
+            SyncProgressBar.Value = 8;
+            ProgressStepText.Text = "Starting GET request...";
+
+            try
+            {
+                // Ensure the Task Scheduler job is registered if user kept the default Scheduler mode.
+                if (_config.RunMode == RunModes.Scheduler && !TaskSchedulerHelper.IsHourlyTaskEnabled())
+                {
+                    TaskSchedulerHelper.EnableHourlyTask(Assembly.GetExecutingAssembly().Location);
+                    ApplyRunModeVisuals(RunModes.Scheduler, applySystemSideEffect: false);
+                }
+
+                var outcome = await _engine.SyncOnceAsync(_config, forceRefresh, (pct, text) =>
+                {
+                    Dispatcher.Invoke(() =>
+                    {
+                        SyncProgressBar.Value = pct;
+                        ProgressStepText.Text = text;
+                    });
+                });
+
+                if (outcome.Success)
+                {
+                    StatusDot.Fill = new SolidColorBrush(MediaColor.FromRgb(0x4D, 0xCC, 0x66));
+                    StatusHeadline.Text = outcome.AllNotModified
+                        ? "Prices already match latest hourly snapshot"
+                        : "Prices updated just now";
+                    StatusSubtitle.Text = outcome.TotalItems.ToString("N0", CultureInfo.InvariantCulture)
+                        + " items · Region " + _config.Region.ToUpperInvariant()
+                        + " · Type /reload in WoW to load fresh prices";
+                }
+                else
+                {
+                    StatusDot.Fill = new SolidColorBrush(MediaColor.FromRgb(0xE8, 0x57, 0x4A));
+                    StatusHeadline.Text = "Update failed";
+                    StatusSubtitle.Text = outcome.ErrorMessage ?? "Check your internet connection and WoW folder.";
+                }
+
+                RefreshLastSyncSummaries();
+                RefreshLogBox();
+            }
+            finally
+            {
+                SyncProgressBar.Value = 100;
+                ProgressPanel.Visibility = Visibility.Collapsed;
+                UpdateButton.IsEnabled = true;
+                _isSyncing = false;
+                UpdateProcessMeter();
+            }
+        }
+
+        private void RefreshLastSyncSummaries()
+        {
+            if (_config.LastBytesSent > 0)
+                SentSummaryText.Text = "GET · " + SyncEngine.FormatBytes(_config.LastBytesSent);
+            else
+                SentSummaryText.Text = "None yet";
+
+            if (_config.LastItemCount > 0)
+            {
+                string recv = _config.LastBytesReceived > 0 ? SyncEngine.FormatBytes(_config.LastBytesReceived) : "304 cached";
+                RecvSummaryText.Text = recv + " · " + _config.LastItemCount.ToString("N0", CultureInfo.InvariantCulture) + " items";
+            }
+            else
+            {
+                RecvSummaryText.Text = "None yet";
+            }
+
+            if (!string.IsNullOrEmpty(_config.LastWrittenPath))
+                FileSummaryText.Text = LuaWriter.AddonFolderName + "\\" + LuaWriter.PricesFileName;
+
+            if (_config.LastUpdatedUnix > 0 && !_isSyncing)
+            {
+                long ageSec = Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeSeconds() - _config.LastUpdatedUnix);
+                string ageText = FormatAge(ageSec);
+                StatusDot.Fill = new SolidColorBrush(MediaColor.FromRgb(0x4D, 0xCC, 0x66));
+                StatusHeadline.Text = "Prices up to date (" + ageText + ")";
+                StatusSubtitle.Text = _config.LastItemCount.ToString("N0", CultureInfo.InvariantCulture)
+                    + " items · Region " + _config.Region.ToUpperInvariant()
+                    + " · Type /reload in WoW to load fresh prices";
+            }
+        }
+
+        private void RefreshLogBox()
+        {
+            string[] lines = AppConfig.ReadActivityLog();
+            if (lines.Length == 0)
+                ActivityLogBox.Text = "No updates run yet. Click Update Prices Now to fetch the latest hourly snapshot.";
+            else
+                ActivityLogBox.Text = string.Join(Environment.NewLine, lines);
+        }
+
+        private static string FormatAge(long seconds)
+        {
+            if (seconds < 60) return "just now";
+            long mins = seconds / 60;
+            if (mins < 60) return mins + " min ago";
+            long hours = mins / 60;
+            if (hours < 24) return hours + (hours == 1 ? " hour ago" : " hours ago");
+            long days = hours / 24;
+            return days + (days == 1 ? " day ago" : " days ago");
+        }
+
+        private void MeterTimer_Tick(object sender, EventArgs e)
+        {
+            UpdateProcessMeter();
+        }
+
+        private void UpdateProcessMeter()
+        {
+            try
+            {
+                var proc = Process.GetCurrentProcess();
+                proc.Refresh();
+                DateTime now = DateTime.UtcNow;
+                TimeSpan totalCpu = proc.TotalProcessorTime;
+                double elapsedMs = (now - _lastCpuSampleTime).TotalMilliseconds;
+                double cpuPct = 0.0;
+                if (elapsedMs > 100.0)
+                {
+                    double cpuMs = (totalCpu - _lastCpuTotalTime).TotalMilliseconds;
+                    cpuPct = Math.Max(0.0, Math.Min(100.0, (cpuMs / (elapsedMs * Environment.ProcessorCount)) * 100.0));
+                }
+                _lastCpuSampleTime = now;
+                _lastCpuTotalTime = totalCpu;
+
+                long memMb = Math.Max(1, proc.WorkingSet64 / (1024 * 1024));
+                ProcessMeterText.Text = cpuPct.ToString("F1", CultureInfo.InvariantCulture) + "% CPU · " + memMb + " MB RAM";
+            }
+            catch { }
+        }
+
+        private void InspectRequest_Click(object sender, RoutedEventArgs e)
+        {
+            string req = string.IsNullOrEmpty(_config.LastRequestText)
+                ? "No request sent yet. Click Update Prices Now first."
+                : _config.LastRequestText;
+
+            var dlg = new InfoDialog(
+                "Last Outbound HTTP Request",
+                "Every HTTP download sends a small request header naming the file to fetch. This is the exact text sent on the last update (no cookies, no auth token, no POST body).",
+                req,
+                _config.LastBytesSent > 0 ? ("Total request headers sent: " + _config.LastBytesSent + " bytes") : null)
+            {
+                Owner = this
+            };
+            dlg.ShowDialog();
+        }
+
+        private void OpenLua_Click(object sender, RoutedEventArgs e)
+        {
+            string path = _config.LastWrittenPath;
+            if (string.IsNullOrEmpty(path) && AppConfig.IsValidWowForeverFolder(_config.WowForeverFolder))
+            {
+                try
+                {
+                    path = Path.Combine(LuaWriter.ResolveTargetAddonDirectory(_config.WowForeverFolder), LuaWriter.PricesFileName);
+                }
+                catch { }
+            }
+
+            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            {
+                var dlg = new InfoDialog(
+                    "prices.lua Not Written Yet",
+                    "Run an update first to generate auxForever_AppData\\prices.lua inside your WoW Forever AddOns folder.",
+                    null) { Owner = this };
+                dlg.ShowDialog();
+                return;
+            }
+
+            try
+            {
+                Process.Start(new ProcessStartInfo("notepad.exe", "\"" + path + "\"") { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                var dlg = new InfoDialog("Could Not Open File", ex.Message, path) { Owner = this };
+                dlg.ShowDialog();
+            }
+        }
+
+        private void VerifyHash_Click(object sender, RoutedEventArgs e)
+        {
+            string exePath = Assembly.GetExecutingAssembly().Location;
+            string sha256;
+            try
+            {
+                sha256 = SelfVerifier.ComputeFileSha256(exePath);
+            }
+            catch (Exception ex)
+            {
+                sha256 = "Error: " + ex.Message;
+            }
+
+            string psCmd = SelfVerifier.BuildPowerShellHashCommand(exePath);
+            string body = "SHA-256 of this .exe:\n" + sha256 + "\n\nVerify yourself in PowerShell:\n" + psCmd;
+
+            var dlg = new InfoDialog(
+                "Verify This Executable Independently",
+                "Every release is compiled automatically by GitHub Actions from the public MIT source code. Compare this hash against the GitHub Release SHA256SUMS.txt or VirusTotal.",
+                body)
+            {
+                Owner = this
+            };
+            dlg.AddActionButton("Copy PowerShell command", () =>
+            {
+                try { Clipboard.SetText(psCmd); } catch { }
+            }, accent: true);
+            dlg.AddActionButton("Open GitHub Releases", () => OpenUrl(SelfVerifier.ReleasesUrl));
+            if (sha256.Length == 64)
+                dlg.AddActionButton("Open VirusTotal Report", () => OpenUrl(SelfVerifier.BuildVirusTotalUrl(sha256)));
+            dlg.ShowDialog();
+        }
+
+        private void OpenResMon_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo("perfmon.exe", "/res") { UseShellExecute = true });
+            }
+            catch { }
+
+            string guide =
+                "1. Network tab: check auxForeverCompanion.exe and watch Send (B/sec). " +
+                "It stays at 0 except for ~184 bytes once per hour to raw.githubusercontent.com.\n\n" +
+                "2. CPU tab: stays at 0% idle, and the process disappears completely when closed in Zero-Background mode.\n\n" +
+                "3. Disk tab: the only WoW file written is prices.lua inside Interface\\AddOns\\auxForever_AppData.";
+
+            var dlg = new InfoDialog(
+                "Check Network, CPU & Disk with Windows Itself",
+                "Do not take any app's word for what it does. Windows Resource Monitor (perfmon.exe /res) shows the real kernel activity independently:",
+                guide)
+            {
+                Owner = this
+            };
+            dlg.ShowDialog();
+        }
+
+        private void GitHub_Click(object sender, RoutedEventArgs e)
+        {
+            OpenUrl(SelfVerifier.RepoUrl);
+        }
+
+        private static void OpenUrl(string url)
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            }
+            catch { }
+        }
+
+        private void TitleBar_MouseDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton == MouseButton.Left)
+                DragMove();
+        }
+
+        private void Minimize_Click(object sender, RoutedEventArgs e)
+        {
+            WindowState = WindowState.Minimized;
+        }
+
+        private void CloseButton_Click(object sender, RoutedEventArgs e)
+        {
+            Close();
+        }
+
+        private void MainWindow_Closing(object sender, System.ComponentModel.CancelEventArgs e)
+        {
+            if (!_forceQuit && _config.RunMode == RunModes.Tray && _trayIcon != null && _trayIcon.Visible)
+            {
+                e.Cancel = true;
+                _meterTimer.Stop();
+                Hide();
+                return;
+            }
+            Application.Current.Shutdown();
+        }
+
+        private void MainWindow_Closed(object sender, EventArgs e)
+        {
+            _meterTimer.Stop();
+            _trayHourlyTimer.Stop();
+            if (_trayIcon != null)
+            {
+                _trayIcon.Visible = false;
+                _trayIcon.Dispose();
+                _trayIcon = null;
+            }
+            if (_generatedIcon != null)
+            {
+                _generatedIcon.Dispose();
+                _generatedIcon = null;
+            }
+            _fetcher.Dispose();
+        }
+    }
+}

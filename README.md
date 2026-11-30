@@ -1,2 +1,60 @@
-# aux-forever-companion
-Simple, transparent Windows companion app and hourly Blizzard AH price publisher for auxForever
+# auxForever Companion
+
+A tiny, open-source, download-only Windows companion app that keeps your [auxForever](https://github.com/TylerHampton/aux-forever) auction house prices updated every hour using Blizzard's WoW: Forever Auction House API.
+
+aux by shirsig, re-imagined by a fan.
+
+## Why this app is built this way
+
+You should not have to take any developer's word that a desktop app is safe. This repository is kept intentionally small, dependency-free, and easy to read from top to bottom:
+
+- **No uploads, no login, no telemetry:** The app only issues HTTPS `GET` requests to the public `data` branch of this repository (`raw.githubusercontent.com`). Cookies and HTTP redirects are disabled in code.
+- **No Lua code downloaded:** The app downloads strictly plain integer JSON data, rejects any non-integer field or unsafe market slug, and writes a static data-only `prices.lua` table locally.
+- **Never touches `WTF` or `SavedVariables`:** The app refuses any path inside `WTF` or `SavedVariables`. It writes only `Interface\AddOns\auxForever_AppData\prices.lua` and `auxForever_AppData.toc`.
+- **Zero background compute by default:** In **Zero-Background Hourly** mode, Windows Task Scheduler runs `auxForeverCompanion.exe --once` for about 1 second once per hour under your normal user account (no Administrator prompt), then exits completely: 0% CPU and 0 MB RAM while you play. You can also switch to **Manual Only** or **System Tray** anytime.
+- **No silent auto-updater:** The app never downloads or runs new executables.
+- **Tiny native binary (~150 to 250 KB):** Built on the `.NET Framework 4.8` already included in Windows 10 and 11, with zero external NuGet packages and zero bundled Chromium/Electron browser processes.
+- **Automated GitHub Actions builds:** Every `.exe` is compiled directly on GitHub's runners from this public repository with a published SHA-256 checksum.
+
+## How to verify it yourself
+
+Do not trust any app's own claims. Use Windows' built-in tools:
+
+1. **Check the executable hash:** Run `Get-FileHash .\auxForeverCompanion.exe -Algorithm SHA256` in PowerShell and compare it against `SHA256SUMS.txt` on the GitHub Releases page (or look it up on VirusTotal).
+2. **Watch real network, CPU, and disk activity:** Click **Open Windows Resource Monitor** in the app (or run `perfmon.exe /res`), select `auxForeverCompanion.exe`, and inspect the **Network**, **CPU**, and **Disk** tabs directly.
+3. **Inspect what left your PC and what was written:** Click **Inspect last request** to view the exact HTTP `GET` header sent, and **Open prices.lua** to read the generated Lua table in Notepad.
+
+## Don't want to run any `.exe`? Use the 30-line PowerShell script
+
+If you prefer not to run any compiled binary, [`scripts/update-prices.ps1`](scripts/update-prices.ps1) performs the exact same download, integer validation, and `prices.lua` write in plain text you can read in Notepad:
+
+```powershell
+.\scripts\update-prices.ps1 -Region us -Market normal-alliance
+```
+
+## Setup (maintainers: enabling the hourly Blizzard publisher)
+
+The hourly GitHub Action (`.github/workflows/publish-prices.yml`) fetches WoW: Forever Auction House snapshots across **US, EU, KR, and TW** (all active rulesets and Alliance, Horde, and neutral Blackwater houses) and publishes compact numeric JSON files to the orphan `data` branch.
+
+1. Create a free Battle.net API client at `https://develop.battle.net/access/clients`.
+2. In this GitHub repository, open **Settings > Secrets and variables > Actions** and add:
+   - `BLIZZARD_CLIENT_ID`
+   - `BLIZZARD_CLIENT_SECRET`
+3. Open the **Actions** tab, select **Publish Hourly Prices**, and click **Run workflow** to generate the first snapshot immediately. After that, it runs automatically every hour.
+
+## Building and testing locally
+
+```bash
+# Python hourly publisher tests (stdlib only, no pip install needed)
+python3 -m unittest discover -s publisher -v
+
+# C# core security and unit tests (.NET 8 SDK, runs on Linux or Windows)
+dotnet run --project src/AuxForeverCompanion.Tests
+
+# Windows single-file executable (Windows with .NET SDK)
+dotnet build src/AuxForeverCompanion.App/AuxForeverCompanion.App.csproj -c Release -o out
+```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
