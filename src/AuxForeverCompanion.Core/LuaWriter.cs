@@ -153,24 +153,43 @@ namespace AuxForeverCompanion.Core
             var encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
             byte[] bytes = encoding.GetBytes(content);
             string tmpPath = targetPath + ".tmp";
-            File.WriteAllBytes(tmpPath, bytes);
-            if (File.Exists(targetPath))
+            try
             {
-                try
+                File.WriteAllBytes(tmpPath, bytes);
+                for (int attempt = 0; attempt < 3; attempt++)
                 {
-                    File.Replace(tmpPath, targetPath, null);
+                    try
+                    {
+                        if (File.Exists(targetPath))
+                        {
+                            try
+                            {
+                                File.Replace(tmpPath, targetPath, null);
+                            }
+                            catch (PlatformNotSupportedException)
+                            {
+                                File.Delete(targetPath);
+                                File.Move(tmpPath, targetPath);
+                            }
+                        }
+                        else
+                        {
+                            File.Move(tmpPath, targetPath);
+                        }
+                        return bytes;
+                    }
+                    catch (IOException) when (attempt < 2)
+                    {
+                        System.Threading.Thread.Sleep(150 * (attempt + 1));
+                    }
                 }
-                catch (PlatformNotSupportedException)
-                {
-                    File.Delete(targetPath);
-                    File.Move(tmpPath, targetPath);
-                }
+                return bytes;
             }
-            else
+            catch
             {
-                File.Move(tmpPath, targetPath);
+                try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+                throw;
             }
-            return bytes;
         }
 
         private static string SanitizeVersion(string v)

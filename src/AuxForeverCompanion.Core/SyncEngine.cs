@@ -79,9 +79,12 @@ namespace AuxForeverCompanion.Core
                 var snapshots = new List<MarketSnapshot>();
                 var newETags = new Dictionary<string, string>(config.MarketETags, StringComparer.Ordinal);
 
-                // If prices.lua does not exist yet or multiple markets are checked, do a clean fetch
-                // whenever any market changed so prices.lua always holds every selected market.
-                bool useETags = !forceRefresh && pricesFileExists && config.Markets.Count == 1;
+                string currentMarketsKey = config.GetCurrentMarketsKey();
+                bool sameMarketsWritten = string.Equals(config.LastWrittenMarketsKey, currentMarketsKey, StringComparison.Ordinal);
+
+                // Only use 304 Not Modified when prices.lua already holds this exact single market;
+                // switching regions or markets always downloads and rewrites prices.lua cleanly.
+                bool useETags = !forceRefresh && pricesFileExists && sameMarketsWritten && config.Markets.Count == 1;
 
                 for (int i = 0; i < config.Markets.Count; i++)
                 {
@@ -125,7 +128,7 @@ namespace AuxForeverCompanion.Core
                     logs.Add("[" + ts + "] VALID " + snap.ItemCount.ToString("N0", CultureInfo.InvariantCulture) + " items parsed (all integers verified)");
                 }
 
-                if (unchangedCount == config.Markets.Count && pricesFileExists)
+                if (unchangedCount == config.Markets.Count && pricesFileExists && sameMarketsWritten)
                 {
                     sw.Stop();
                     logs.Add("[" + ts + "] DONE Prices already match latest hourly snapshot (" + FormatSeconds(sw.ElapsedMilliseconds) + ")");
@@ -173,6 +176,7 @@ namespace AuxForeverCompanion.Core
                 config.LastBytesReceived = totalRecv;
                 config.LastRequestText = reqBuilder.ToString();
                 config.LastWrittenPath = writeRes.PricesPath;
+                config.LastWrittenMarketsKey = currentMarketsKey;
                 config.Save(_dataDir);
                 AppConfig.AppendActivityLog(_dataDir, logs);
 

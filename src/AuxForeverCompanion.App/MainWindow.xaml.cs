@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -242,6 +243,39 @@ namespace AuxForeverCompanion.App
 
         private void ModeScheduler_Click(object sender, MouseButtonEventArgs e)
         {
+            if (_config.RunMode == RunModes.Scheduler && TaskSchedulerHelper.IsHourlyTaskEnabled())
+                return;
+
+            bool confirmed = false;
+            string removeCmd = "schtasks.exe " + TaskSchedulerHelper.BuildDeleteArguments();
+            string details =
+                "What this creates:\n" +
+                "  Task name: " + TaskSchedulerHelper.TaskName + "\n" +
+                "  Scope: Current Windows user only (no Administrator rights)\n" +
+                "  Schedule: Runs auxForeverCompanion.exe --once every hour (~1s), then exits.\n\n" +
+                "How to remove it anytime:\n" +
+                "  1. In this app: switch to System Tray or Manual Only, or click Remove Windows Task.\n" +
+                "  2. In Windows: open Task Scheduler from the Start menu and delete " + TaskSchedulerHelper.TaskName + ".\n" +
+                "  3. Or run in PowerShell / Command Prompt:\n" +
+                "     " + removeCmd;
+
+            var dlg = new InfoDialog(
+                "Create a Windows Scheduled Task?",
+                "This opt-in mode registers a user-level Windows Scheduled Task so prices update hourly even while this window is closed. Nothing is created unless you confirm below.",
+                details)
+            {
+                Owner = this
+            };
+            dlg.AddActionButton("Create Windows Task", () =>
+            {
+                confirmed = true;
+                dlg.Close();
+            }, accent: true);
+            dlg.ShowDialog();
+
+            if (!confirmed)
+                return;
+
             ApplyRunModeVisuals(RunModes.Scheduler, applySystemSideEffect: true);
         }
 
@@ -255,53 +289,89 @@ namespace AuxForeverCompanion.App
             ApplyRunModeVisuals(RunModes.Tray, applySystemSideEffect: true);
         }
 
+        private void RemoveTask_Click(object sender, RoutedEventArgs e)
+        {
+            var res = TaskSchedulerHelper.DisableHourlyTask();
+            _config.TaskRegistered = false;
+            string targetMode = _config.RunMode == RunModes.Scheduler ? RunModes.Tray : _config.RunMode;
+            ApplyRunModeVisuals(targetMode, applySystemSideEffect: true);
+            if (res.Ok)
+            {
+                ModeDetailText.Text = "Removed Windows Scheduled Task " + TaskSchedulerHelper.TaskName + ". " + ModeDetailText.Text;
+            }
+        }
+
+        private void QuitApp_Click(object sender, RoutedEventArgs e)
+        {
+            _forceQuit = true;
+            Application.Current.Shutdown();
+        }
+
         private void ApplyRunModeVisuals(string mode, bool applySystemSideEffect)
         {
             mode = RunModes.Normalize(mode);
             _config.RunMode = mode;
 
-            SetCardState(ModeSchedulerCard, mode == RunModes.Scheduler);
-            SetCardState(ModeManualCard, mode == RunModes.Manual);
             SetCardState(ModeTrayCard, mode == RunModes.Tray);
+            SetCardState(ModeManualCard, mode == RunModes.Manual);
+            SetCardState(ModeSchedulerCard, mode == RunModes.Scheduler);
 
-            string note = string.Empty;
+            string note;
+            bool taskActive;
             if (mode == RunModes.Scheduler)
             {
                 if (applySystemSideEffect)
                 {
                     string exePath = Assembly.GetExecutingAssembly().Location;
                     var res = TaskSchedulerHelper.EnableHourlyTask(exePath);
+                    taskActive = res.Ok || TaskSchedulerHelper.IsHourlyTaskEnabled();
+                    _config.TaskRegistered = taskActive;
                     note = res.Ok
-                        ? "Scheduled task " + TaskSchedulerHelper.TaskName + " is active under your normal user (no Admin). Close this window anytime: 0% CPU and 0 MB RAM while you play."
-                        : "Could not register scheduled task (" + res.Message + "). You can still update manually.";
+                        ? "Windows Task '" + TaskSchedulerHelper.TaskName + "' is active (user-level, no Admin). Remove anytime via Remove Windows Task, switching modes, Task Scheduler, or: schtasks /Delete /F /TN " + TaskSchedulerHelper.TaskName
+                        : "Could not register Windows Task (" + res.Message + "). You can still use System Tray or Manual Only.";
                 }
                 else
                 {
-                    bool active = TaskSchedulerHelper.IsHourlyTaskEnabled();
-                    note = active
-                        ? "Scheduled task " + TaskSchedulerHelper.TaskName + " is active under your normal user (no Admin). Close this window anytime: 0% CPU and 0 MB RAM while you play."
-                        : "Click this card or Update Prices Now to activate the user-level hourly Windows Task Scheduler job (no Admin).";
+                    taskActive = TaskSchedulerHelper.IsHourlyTaskEnabled();
+                    _config.TaskRegistered = taskActive;
+                    note = taskActive
+                        ? "Windows Task '" + TaskSchedulerHelper.TaskName + "' is active (user-level, no Admin). Remove anytime via Remove Windows Task, switching modes, Task Scheduler, or: schtasks /Delete /F /TN " + TaskSchedulerHelper.TaskName
+                        : "Windows Task is not registered yet. Click the Windows Task card above to review and enable it.";
                 }
                 CloseNoteText.Text = " (0 MB once closed)";
+                QuitAppButton.Visibility = Visibility.Collapsed;
                 DisableTrayMode();
             }
             else if (mode == RunModes.Manual)
             {
-                if (applySystemSideEffect)
+                if (applySystemSideEffect && _config.TaskRegistered)
+                {
                     TaskSchedulerHelper.DisableHourlyTask();
-                note = "No scheduled task and no tray process. Nothing runs in the background ever. Double-click the app whenever you want fresh prices.";
+                    _config.TaskRegistered = false;
+                }
+                taskActive = _config.TaskRegistered && TaskSchedulerHelper.IsHourlyTaskEnabled();
+                _config.TaskRegistered = taskActive;
+                note = "No tray process and no Windows Scheduled Task. Closing this window exits completely.";
                 CloseNoteText.Text = " (exits completely on close)";
+                QuitAppButton.Visibility = Visibility.Collapsed;
                 DisableTrayMode();
             }
             else
             {
-                if (applySystemSideEffect)
+                if (applySystemSideEffect && _config.TaskRegistered)
+                {
                     TaskSchedulerHelper.DisableHourlyTask();
-                note = "Closing this window minimizes to your Windows system tray and checks once an hour. Right-click the tray icon and choose Quit to exit completely.";
+                    _config.TaskRegistered = false;
+                }
+                taskActive = _config.TaskRegistered && TaskSchedulerHelper.IsHourlyTaskEnabled();
+                _config.TaskRegistered = taskActive;
+                note = "Stays open in your Windows system tray and checks once an hour. Installs nothing in Windows. Right-click the tray icon -> Quit or click Quit App to exit completely.";
                 CloseNoteText.Text = " (minimizes to tray)";
+                QuitAppButton.Visibility = Visibility.Visible;
                 EnableTrayMode();
             }
 
+            RemoveTaskButton.Visibility = taskActive ? Visibility.Visible : Visibility.Collapsed;
             ModeDetailText.Text = note;
             if (applySystemSideEffect)
                 _config.Save();
@@ -351,14 +421,19 @@ namespace AuxForeverCompanion.App
                 _trayIcon.Visible = false;
         }
 
-        private void RestoreFromTray()
+        public void RestoreFromTray()
         {
             Show();
             WindowState = WindowState.Normal;
             Activate();
+            Topmost = true;
+            Topmost = false;
             _meterTimer.Start();
             UpdateProcessMeter();
         }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool DestroyIcon(IntPtr hIcon);
 
         private static Drawing.Icon BuildSmallGoldIcon()
         {
@@ -372,7 +447,18 @@ namespace AuxForeverCompanion.App
                 g.FillRectangle(bg, 0, 0, 15, 15);
                 g.DrawRectangle(border, 0, 0, 15, 15);
                 g.DrawString("a", font, fg, 3f, 0f);
-                return Drawing.Icon.FromHandle(bmp.GetHicon());
+                IntPtr hIcon = bmp.GetHicon();
+                try
+                {
+                    using (var raw = Drawing.Icon.FromHandle(hIcon))
+                    {
+                        return (Drawing.Icon)raw.Clone();
+                    }
+                }
+                finally
+                {
+                    DestroyIcon(hIcon);
+                }
             }
         }
 
@@ -405,13 +491,6 @@ namespace AuxForeverCompanion.App
 
             try
             {
-                // Ensure the Task Scheduler job is registered if user kept the default Scheduler mode.
-                if (_config.RunMode == RunModes.Scheduler && !TaskSchedulerHelper.IsHourlyTaskEnabled())
-                {
-                    TaskSchedulerHelper.EnableHourlyTask(Assembly.GetExecutingAssembly().Location);
-                    ApplyRunModeVisuals(RunModes.Scheduler, applySystemSideEffect: false);
-                }
-
                 var outcome = await _engine.SyncOnceAsync(_config, forceRefresh, (pct, text) =>
                 {
                     Dispatcher.Invoke(() =>
@@ -626,7 +705,7 @@ namespace AuxForeverCompanion.App
             string guide =
                 "1. Network tab: check auxForeverCompanion.exe and watch Send (B/sec). " +
                 "It stays at 0 except for ~184 bytes once per hour to raw.githubusercontent.com.\n\n" +
-                "2. CPU tab: stays at 0% idle, and the process disappears completely when closed in Zero-Background mode.\n\n" +
+                "2. CPU tab: stays at 0% idle in System Tray mode, and disappears completely when you click Quit (or when closed in Manual / Windows Task mode).\n\n" +
                 "3. Disk tab: the only WoW file written is prices.lua inside Interface\\AddOns\\auxForever_AppData.";
 
             var dlg = new InfoDialog(

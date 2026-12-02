@@ -208,8 +208,15 @@ namespace AuxForeverCompanion.Tests
                         // Second run gets HTTP 304 Not Modified -> 0 bytes received, still succeeds.
                         var reloaded = AppConfig.Load(dataDir);
                         Assert(reloaded.MarketETags["us/normal-alliance"] == "\"snap1\"", "ETag persisted");
+                        Assert(reloaded.LastWrittenMarketsKey == "us:normal-alliance", "LastWrittenMarketsKey persisted");
                         var res2 = engine.SyncOnceAsync(reloaded).GetAwaiter().GetResult();
                         Assert(res2.Success && res2.AllNotModified && res2.TotalBytesReceived == 0, "304 handled cleanly");
+
+                        // Switching to another market and back must NOT skip via stale ETag when prices.lua holds a different market.
+                        reloaded.LastWrittenMarketsKey = "us:pvp-horde";
+                        var res3 = engine.SyncOnceAsync(reloaded).GetAwaiter().GetResult();
+                        Assert(res3.Success && !res3.AllNotModified, "market switch bypasses stale 304 and rewrites prices.lua");
+                        Assert(reloaded.LastWrittenMarketsKey == "us:normal-alliance", "LastWrittenMarketsKey restored after rewrite");
 
                         string[] logLines = AppConfig.ReadActivityLog(dataDir);
                         Assert(logLines.Length >= 4, "activity log persisted");
@@ -238,12 +245,23 @@ namespace AuxForeverCompanion.Tests
                 }
             });
 
+            Run("AppConfig defaults to System Tray and never defaults to Windows Task Scheduler", () =>
+            {
+                var fresh = new AppConfig();
+                Assert(fresh.RunMode == RunModes.Tray, "default run mode is tray");
+                Assert(RunModes.Normalize(null) == RunModes.Tray, "null normalizes to tray");
+                Assert(RunModes.Normalize("unknown") == RunModes.Tray, "unknown normalizes to tray");
+                Assert(RunModes.Normalize("manual") == RunModes.Manual, "manual preserved");
+                Assert(RunModes.Normalize("scheduler") == RunModes.Scheduler, "opt-in scheduler preserved");
+            });
+
             Run("TaskSchedulerHelper never requests elevated privileges", () =>
             {
                 string args = TaskSchedulerHelper.BuildCreateArguments(@"C:\Tools\auxForeverCompanion.exe");
                 Assert(args.IndexOf("/RL HIGHEST", StringComparison.OrdinalIgnoreCase) < 0, "never uses highest privileges");
                 Assert(args.IndexOf("--once", StringComparison.Ordinal) >= 0, "runs headless --once");
                 Assert(args.IndexOf(TaskSchedulerHelper.TaskName, StringComparison.Ordinal) >= 0, "task name present");
+                Assert(TaskSchedulerHelper.BuildDeleteArguments().IndexOf(TaskSchedulerHelper.TaskName, StringComparison.Ordinal) >= 0, "delete args reference task name");
             });
 
             Console.WriteLine("Done: " + _passed + " passed, " + _failed + " failed.");

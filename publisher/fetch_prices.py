@@ -304,21 +304,72 @@ class FetchResult:
     last_modified: Optional[str]
 
 
-class BlizzardClient:
-    """Minimal stdlib-only Battle.net Game Data API client."""
+TRANSIENT_HTTP_CODES = {429, 500, 502, 503, 504}
+DEFAULT_RETRY_DELAYS = (2.0, 6.0)
 
-    def __init__(self, client_id: str, client_secret: str, timeout: int = 60) -> None:
+
+class BlizzardClient:
+    """Minimal stdlib-only Battle.net Game Data API client with retry and token refresh."""
+
+    def __init__(
+        self,
+        client_id: str,
+        client_secret: str,
+        timeout: int = 60,
+        retry_delays: Tuple[float, ...] = DEFAULT_RETRY_DELAYS,
+        sleep_fn=time.sleep,
+        urlopen_fn=urllib.request.urlopen,
+    ) -> None:
         self.client_id = client_id
         self.client_secret = client_secret
         self.timeout = timeout
+        self.retry_delays = retry_delays
+        self._sleep = sleep_fn
+        self._urlopen = urlopen_fn
         self._token: Optional[str] = None
 
-    def get_token(self) -> str:
-        if self._token:
+    def _open_with_retry(self, req: urllib.request.Request, label: str):
+        attempts = len(self.retry_delays) + 1
+        last_err: Optional[Exception] = None
+        for attempt in range(attempts):
+            try:
+                return self._urlopen(req, timeout=self.timeout)
+            except urllib.error.HTTPError as err:
+                if err.code in TRANSIENT_HTTP_CODES and attempt < len(self.retry_delays):
+                    delay = self.retry_delays[attempt]
+                    print(
+                        f"[{label}] transient HTTP {err.code}, retrying in {delay:.0f}s "
+                        f"(attempt {attempt + 2}/{attempts})...",
+                        file=sys.stderr,
+                    )
+                    self._sleep(delay)
+                    last_err = err
+                    continue
+                raise
+            except (urllib.error.URLError, TimeoutError, OSError) as err:
+                if attempt < len(self.retry_delays):
+                    delay = self.retry_delays[attempt]
+                    print(
+                        f"[{label}] transient network error ({err}), retrying in {delay:.0f}s "
+                        f"(attempt {attempt + 2}/{attempts})...",
+                        file=sys.stderr,
+                    )
+                    self._sleep(delay)
+                    last_err = err
+                    continue
+                raise
+        if last_err:
+            raise last_err
+        raise RuntimeError(f"[{label}] request failed without response")
+
+    def get_token(self, force_refresh: bool = False) -> str:
+        if self._token and not force_refresh:
             return self._token
+        self._token = None
         creds = base64.b64encode(f"{self.client_id}:{self.client_secret}".encode("utf-8")).decode("ascii")
+        url = "https://oauth.battle.net/token"
         req = urllib.request.Request(
-            "https://oauth.battle.net/token",
+            url,
             data=b"grant_type=client_credentials",
             method="POST",
             headers={
@@ -327,8 +378,11 @@ class BlizzardClient:
                 "User-Agent": USER_AGENT,
             },
         )
-        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
+        try:
+            with self._open_with_retry(req, "oauth.battle.net") as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as err:
+            raise RuntimeError(f"OAuth token fetch failed ({url}): HTTP {err.code} {err.reason}") from err
         token = payload.get("access_token")
         if not token:
             raise RuntimeError("Battle.net OAuth token response missing access_token")
@@ -336,30 +390,37 @@ class BlizzardClient:
         return token
 
     def get_json(self, url: str, if_modified_since: Optional[str] = None) -> FetchResult:
-        headers = {
-            "Authorization": f"Bearer {self.get_token()}",
-            "Accept-Encoding": "gzip",
-            "User-Agent": USER_AGENT,
-        }
-        if if_modified_since:
-            headers["If-Modified-Since"] = if_modified_since
-        req = urllib.request.Request(url, method="GET", headers=headers)
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                raw = resp.read()
-                if resp.headers.get("Content-Encoding", "").lower() == "gzip":
-                    raw = gzip.decompress(raw)
-                return FetchResult(
-                    status=resp.status,
-                    data=json.loads(raw.decode("utf-8")),
-                    last_modified=resp.headers.get("Last-Modified"),
-                )
-        except urllib.error.HTTPError as err:
-            if err.code == 304:
-                return FetchResult(status=304, data=None, last_modified=if_modified_since)
-            if err.code == 404:
-                return FetchResult(status=404, data=None, last_modified=None)
-            raise
+        for auth_try in range(2):
+            token = self.get_token(force_refresh=(auth_try > 0))
+            headers = {
+                "Authorization": f"Bearer {token}",
+                "Accept-Encoding": "gzip",
+                "User-Agent": USER_AGENT,
+            }
+            if if_modified_since:
+                headers["If-Modified-Since"] = if_modified_since
+            req = urllib.request.Request(url, method="GET", headers=headers)
+            try:
+                with self._open_with_retry(req, url) as resp:
+                    raw = resp.read()
+                    if resp.headers.get("Content-Encoding", "").lower() == "gzip":
+                        raw = gzip.decompress(raw)
+                    return FetchResult(
+                        status=resp.status,
+                        data=json.loads(raw.decode("utf-8")),
+                        last_modified=resp.headers.get("Last-Modified"),
+                    )
+            except urllib.error.HTTPError as err:
+                if err.code == 304:
+                    return FetchResult(status=304, data=None, last_modified=if_modified_since)
+                if err.code == 404:
+                    return FetchResult(status=404, data=None, last_modified=None)
+                if err.code == 401 and auth_try == 0:
+                    print(f"[{url}] HTTP 401, refreshing Battle.net OAuth token once...", file=sys.stderr)
+                    self._token = None
+                    continue
+                raise RuntimeError(f"GET {url} failed: HTTP {err.code} {err.reason}") from err
+        raise RuntimeError(f"GET {url} failed after OAuth refresh")
 
 
 def load_gzip_json(path: Path) -> Dict[str, Any]:
@@ -476,31 +537,64 @@ def publish_all(out_dir: Path, state_dir: Path, regions: Tuple[str, ...] = REGIO
             state = load_gzip_json(state_path)
 
             reg_url = ensure_namespace(hinfo["href"], ns)
-            prev_lm = state.get("last_modified")
+            prev_reg_lm = state.get("last_modified")
+            prev_comm_href = state.get("comm_href")
+            prev_comm_lm = state.get("comm_last_modified")
 
             try:
-                reg_res = client.get_json(reg_url, if_modified_since=prev_lm)
+                reg_res = client.get_json(reg_url, if_modified_since=prev_reg_lm)
             except Exception as exc:
                 print(f"[{region}/{slug}] WARNING: regular fetch failed: {exc}", file=sys.stderr)
                 continue
 
             if reg_res.status == 304 and market_path.exists():
-                any_success = True
-                print(f"[{region}/{slug}] unchanged (304 Not Modified)")
-                continue
+                # Only treat the market as unchanged if commodities are also unchanged (or absent).
+                comm_unchanged = True
+                if prev_comm_href:
+                    try:
+                        probe = client.get_json(ensure_namespace(prev_comm_href, ns), if_modified_since=prev_comm_lm)
+                        comm_unchanged = (probe.status == 304)
+                    except Exception as exc:
+                        print(f"[{region}/{slug}] WARNING: commodities probe failed: {exc}", file=sys.stderr)
+                        continue
+                if comm_unchanged:
+                    any_success = True
+                    print(f"[{region}/{slug}] unchanged (304 Not Modified)")
+                    continue
+                # Commodities changed while regular auctions stayed 304; fetch full regular list to merge cleanly.
+                try:
+                    reg_res = client.get_json(reg_url)
+                except Exception as exc:
+                    print(f"[{region}/{slug}] WARNING: full regular refetch failed: {exc}", file=sys.stderr)
+                    continue
+
             if reg_res.status != 200 or not reg_res.data:
                 continue
 
             regular_auctions = reg_res.data.get("auctions") or []
             commodity_auctions: List[Dict[str, Any]] = []
             comm_href = (reg_res.data.get("commodities") or {}).get("href")
+            comm_lm: Optional[str] = None
             if comm_href:
                 try:
                     comm_res = client.get_json(ensure_namespace(comm_href, ns))
                     if comm_res.status == 200 and comm_res.data:
                         commodity_auctions = comm_res.data.get("auctions") or []
+                        comm_lm = comm_res.last_modified
+                    elif comm_res.status != 404:
+                        print(
+                            f"[{region}/{slug}] WARNING: commodities returned HTTP {comm_res.status}; "
+                            "keeping previous complete snapshot.",
+                            file=sys.stderr,
+                        )
+                        continue
                 except Exception as exc:
-                    print(f"[{region}/{slug}] WARNING: commodities fetch failed: {exc}", file=sys.stderr)
+                    print(
+                        f"[{region}/{slug}] WARNING: commodities fetch failed ({exc}); "
+                        "keeping previous complete snapshot.",
+                        file=sys.stderr,
+                    )
+                    continue
 
             if not regular_auctions and not commodity_auctions:
                 # Empty house (e.g., unopened Hardcore); omit until active.
@@ -514,6 +608,10 @@ def publish_all(out_dir: Path, state_dir: Path, regions: Tuple[str, ...] = REGIO
 
             if reg_res.last_modified:
                 state["last_modified"] = reg_res.last_modified
+            if comm_href:
+                state["comm_href"] = comm_href
+            if comm_lm:
+                state["comm_last_modified"] = comm_lm
             save_gzip_json(state_path, state)
 
             payload = {

@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Unit tests for publisher/fetch_prices.py."""
 
+import io
+import json
 import unittest
+import urllib.error
 
 from fetch_prices import (
+    BlizzardClient,
     MAX_POINTS,
     aggregate_auctions,
     compute_market_price,
@@ -11,6 +15,22 @@ from fetch_prices import (
     slugify_house,
     update_history_state,
 )
+
+
+class _FakeResp:
+    def __init__(self, body_dict, status=200, headers=None):
+        self._raw = json.dumps(body_dict).encode("utf-8")
+        self.status = status
+        self.headers = headers or {}
+
+    def read(self):
+        return self._raw
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
 
 
 class FetchPricesTest(unittest.TestCase):
@@ -86,6 +106,38 @@ class FetchPricesTest(unittest.TestCase):
         self.assertEqual(faction, "horde")
         self.assertEqual(ruleset, "unknown")
         self.assertIn("999", label)
+
+    def test_client_retries_transient_502_and_refreshes_on_401(self):
+        calls = []
+        sleeps = []
+
+        def fake_urlopen(req, timeout=60):
+            calls.append((req.full_url, req.headers.get("Authorization")))
+            if req.full_url.endswith("/token"):
+                tok = "tok1" if sum(1 for u, _ in calls if u.endswith("/token")) == 1 else "tok2"
+                return _FakeResp({"access_token": tok})
+            # First API call -> transient 502
+            api_calls = [c for c in calls if not c[0].endswith("/token")]
+            if len(api_calls) == 1:
+                raise urllib.error.HTTPError(req.full_url, 502, "Bad Gateway", {}, io.BytesIO(b""))
+            # Second API call -> 401 triggers token refresh
+            if len(api_calls) == 2:
+                raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, io.BytesIO(b""))
+            # Third API call uses refreshed tok2 -> 200 OK
+            return _FakeResp({"ok": True})
+
+        client = BlizzardClient(
+            "cid",
+            "csec",
+            retry_delays=(1.0, 2.0),
+            sleep_fn=sleeps.append,
+            urlopen_fn=fake_urlopen,
+        )
+        res = client.get_json("https://us.api.blizzard.com/data/wow/ruleset/index?namespace=dynamic-forever-us")
+        self.assertEqual(res.status, 200)
+        self.assertEqual(res.data, {"ok": True})
+        self.assertEqual(sleeps, [1.0])
+        self.assertEqual(calls[-1][1], "Bearer tok2")
 
 
 if __name__ == "__main__":
