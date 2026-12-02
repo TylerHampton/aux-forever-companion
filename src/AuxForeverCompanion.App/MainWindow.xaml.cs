@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -291,6 +292,7 @@ namespace AuxForeverCompanion.App
         private void RemoveTask_Click(object sender, RoutedEventArgs e)
         {
             var res = TaskSchedulerHelper.DisableHourlyTask();
+            _config.TaskRegistered = false;
             string targetMode = _config.RunMode == RunModes.Scheduler ? RunModes.Tray : _config.RunMode;
             ApplyRunModeVisuals(targetMode, applySystemSideEffect: true);
             if (res.Ok)
@@ -323,6 +325,7 @@ namespace AuxForeverCompanion.App
                     string exePath = Assembly.GetExecutingAssembly().Location;
                     var res = TaskSchedulerHelper.EnableHourlyTask(exePath);
                     taskActive = res.Ok || TaskSchedulerHelper.IsHourlyTaskEnabled();
+                    _config.TaskRegistered = taskActive;
                     note = res.Ok
                         ? "Windows Task '" + TaskSchedulerHelper.TaskName + "' is active (user-level, no Admin). Remove anytime via Remove Windows Task, switching modes, Task Scheduler, or: schtasks /Delete /F /TN " + TaskSchedulerHelper.TaskName
                         : "Could not register Windows Task (" + res.Message + "). You can still use System Tray or Manual Only.";
@@ -330,6 +333,7 @@ namespace AuxForeverCompanion.App
                 else
                 {
                     taskActive = TaskSchedulerHelper.IsHourlyTaskEnabled();
+                    _config.TaskRegistered = taskActive;
                     note = taskActive
                         ? "Windows Task '" + TaskSchedulerHelper.TaskName + "' is active (user-level, no Admin). Remove anytime via Remove Windows Task, switching modes, Task Scheduler, or: schtasks /Delete /F /TN " + TaskSchedulerHelper.TaskName
                         : "Windows Task is not registered yet. Click the Windows Task card above to review and enable it.";
@@ -340,9 +344,13 @@ namespace AuxForeverCompanion.App
             }
             else if (mode == RunModes.Manual)
             {
-                if (applySystemSideEffect)
+                if (applySystemSideEffect && _config.TaskRegistered)
+                {
                     TaskSchedulerHelper.DisableHourlyTask();
-                taskActive = TaskSchedulerHelper.IsHourlyTaskEnabled();
+                    _config.TaskRegistered = false;
+                }
+                taskActive = _config.TaskRegistered && TaskSchedulerHelper.IsHourlyTaskEnabled();
+                _config.TaskRegistered = taskActive;
                 note = "No tray process and no Windows Scheduled Task. Closing this window exits completely.";
                 CloseNoteText.Text = " (exits completely on close)";
                 QuitAppButton.Visibility = Visibility.Collapsed;
@@ -350,9 +358,13 @@ namespace AuxForeverCompanion.App
             }
             else
             {
-                if (applySystemSideEffect)
+                if (applySystemSideEffect && _config.TaskRegistered)
+                {
                     TaskSchedulerHelper.DisableHourlyTask();
-                taskActive = TaskSchedulerHelper.IsHourlyTaskEnabled();
+                    _config.TaskRegistered = false;
+                }
+                taskActive = _config.TaskRegistered && TaskSchedulerHelper.IsHourlyTaskEnabled();
+                _config.TaskRegistered = taskActive;
                 note = "Stays open in your Windows system tray and checks once an hour. Installs nothing in Windows. Right-click the tray icon -> Quit or click Quit App to exit completely.";
                 CloseNoteText.Text = " (minimizes to tray)";
                 QuitAppButton.Visibility = Visibility.Visible;
@@ -409,14 +421,19 @@ namespace AuxForeverCompanion.App
                 _trayIcon.Visible = false;
         }
 
-        private void RestoreFromTray()
+        public void RestoreFromTray()
         {
             Show();
             WindowState = WindowState.Normal;
             Activate();
+            Topmost = true;
+            Topmost = false;
             _meterTimer.Start();
             UpdateProcessMeter();
         }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool DestroyIcon(IntPtr hIcon);
 
         private static Drawing.Icon BuildSmallGoldIcon()
         {
@@ -430,7 +447,18 @@ namespace AuxForeverCompanion.App
                 g.FillRectangle(bg, 0, 0, 15, 15);
                 g.DrawRectangle(border, 0, 0, 15, 15);
                 g.DrawString("a", font, fg, 3f, 0f);
-                return Drawing.Icon.FromHandle(bmp.GetHicon());
+                IntPtr hIcon = bmp.GetHicon();
+                try
+                {
+                    using (var raw = Drawing.Icon.FromHandle(hIcon))
+                    {
+                        return (Drawing.Icon)raw.Clone();
+                    }
+                }
+                finally
+                {
+                    DestroyIcon(hIcon);
+                }
             }
         }
 

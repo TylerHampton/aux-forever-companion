@@ -537,31 +537,64 @@ def publish_all(out_dir: Path, state_dir: Path, regions: Tuple[str, ...] = REGIO
             state = load_gzip_json(state_path)
 
             reg_url = ensure_namespace(hinfo["href"], ns)
-            prev_lm = state.get("last_modified")
+            prev_reg_lm = state.get("last_modified")
+            prev_comm_href = state.get("comm_href")
+            prev_comm_lm = state.get("comm_last_modified")
 
             try:
-                reg_res = client.get_json(reg_url, if_modified_since=prev_lm)
+                reg_res = client.get_json(reg_url, if_modified_since=prev_reg_lm)
             except Exception as exc:
                 print(f"[{region}/{slug}] WARNING: regular fetch failed: {exc}", file=sys.stderr)
                 continue
 
             if reg_res.status == 304 and market_path.exists():
-                any_success = True
-                print(f"[{region}/{slug}] unchanged (304 Not Modified)")
-                continue
+                # Only treat the market as unchanged if commodities are also unchanged (or absent).
+                comm_unchanged = True
+                if prev_comm_href:
+                    try:
+                        probe = client.get_json(ensure_namespace(prev_comm_href, ns), if_modified_since=prev_comm_lm)
+                        comm_unchanged = (probe.status == 304)
+                    except Exception as exc:
+                        print(f"[{region}/{slug}] WARNING: commodities probe failed: {exc}", file=sys.stderr)
+                        continue
+                if comm_unchanged:
+                    any_success = True
+                    print(f"[{region}/{slug}] unchanged (304 Not Modified)")
+                    continue
+                # Commodities changed while regular auctions stayed 304; fetch full regular list to merge cleanly.
+                try:
+                    reg_res = client.get_json(reg_url)
+                except Exception as exc:
+                    print(f"[{region}/{slug}] WARNING: full regular refetch failed: {exc}", file=sys.stderr)
+                    continue
+
             if reg_res.status != 200 or not reg_res.data:
                 continue
 
             regular_auctions = reg_res.data.get("auctions") or []
             commodity_auctions: List[Dict[str, Any]] = []
             comm_href = (reg_res.data.get("commodities") or {}).get("href")
+            comm_lm: Optional[str] = None
             if comm_href:
                 try:
                     comm_res = client.get_json(ensure_namespace(comm_href, ns))
                     if comm_res.status == 200 and comm_res.data:
                         commodity_auctions = comm_res.data.get("auctions") or []
+                        comm_lm = comm_res.last_modified
+                    elif comm_res.status != 404:
+                        print(
+                            f"[{region}/{slug}] WARNING: commodities returned HTTP {comm_res.status}; "
+                            "keeping previous complete snapshot.",
+                            file=sys.stderr,
+                        )
+                        continue
                 except Exception as exc:
-                    print(f"[{region}/{slug}] WARNING: commodities fetch failed: {exc}", file=sys.stderr)
+                    print(
+                        f"[{region}/{slug}] WARNING: commodities fetch failed ({exc}); "
+                        "keeping previous complete snapshot.",
+                        file=sys.stderr,
+                    )
+                    continue
 
             if not regular_auctions and not commodity_auctions:
                 # Empty house (e.g., unopened Hardcore); omit until active.
@@ -575,6 +608,10 @@ def publish_all(out_dir: Path, state_dir: Path, regions: Tuple[str, ...] = REGIO
 
             if reg_res.last_modified:
                 state["last_modified"] = reg_res.last_modified
+            if comm_href:
+                state["comm_href"] = comm_href
+            if comm_lm:
+                state["comm_last_modified"] = comm_lm
             save_gzip_json(state_path, state)
 
             payload = {

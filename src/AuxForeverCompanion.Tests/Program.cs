@@ -208,8 +208,15 @@ namespace AuxForeverCompanion.Tests
                         // Second run gets HTTP 304 Not Modified -> 0 bytes received, still succeeds.
                         var reloaded = AppConfig.Load(dataDir);
                         Assert(reloaded.MarketETags["us/normal-alliance"] == "\"snap1\"", "ETag persisted");
+                        Assert(reloaded.LastWrittenMarketsKey == "us:normal-alliance", "LastWrittenMarketsKey persisted");
                         var res2 = engine.SyncOnceAsync(reloaded).GetAwaiter().GetResult();
                         Assert(res2.Success && res2.AllNotModified && res2.TotalBytesReceived == 0, "304 handled cleanly");
+
+                        // Switching to another market and back must NOT skip via stale ETag when prices.lua holds a different market.
+                        reloaded.LastWrittenMarketsKey = "us:pvp-horde";
+                        var res3 = engine.SyncOnceAsync(reloaded).GetAwaiter().GetResult();
+                        Assert(res3.Success && !res3.AllNotModified, "market switch bypasses stale 304 and rewrites prices.lua");
+                        Assert(reloaded.LastWrittenMarketsKey == "us:normal-alliance", "LastWrittenMarketsKey restored after rewrite");
 
                         string[] logLines = AppConfig.ReadActivityLog(dataDir);
                         Assert(logLines.Length >= 4, "activity log persisted");

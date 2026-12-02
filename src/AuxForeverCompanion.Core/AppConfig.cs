@@ -33,6 +33,8 @@ namespace AuxForeverCompanion.Core
         public int LastBytesReceived { get; set; }
         public string LastRequestText { get; set; }
         public string LastWrittenPath { get; set; }
+        public string LastWrittenMarketsKey { get; set; }
+        public bool TaskRegistered { get; set; }
 
         public AppConfig()
         {
@@ -43,6 +45,15 @@ namespace AuxForeverCompanion.Core
             MarketETags = new Dictionary<string, string>(StringComparer.Ordinal);
             LastRequestText = string.Empty;
             LastWrittenPath = string.Empty;
+            LastWrittenMarketsKey = string.Empty;
+            TaskRegistered = false;
+        }
+
+        public string GetCurrentMarketsKey()
+        {
+            var sorted = new List<string>(Markets ?? new List<string>());
+            sorted.Sort(StringComparer.Ordinal);
+            return (Region ?? "us") + ":" + string.Join(",", sorted.ToArray());
         }
 
         public static string GetDefaultDataDirectory()
@@ -151,6 +162,14 @@ namespace AuxForeverCompanion.Core
                 {
                     cfg.LastWrittenPath = val;
                 }
+                else if (key == "last_markets_key")
+                {
+                    cfg.LastWrittenMarketsKey = val;
+                }
+                else if (key == "task_installed")
+                {
+                    cfg.TaskRegistered = (val == "1" || string.Equals(val, "true", StringComparison.OrdinalIgnoreCase));
+                }
                 else if (key.StartsWith("etag.", StringComparison.Ordinal))
                 {
                     string mKey = key.Substring(5);
@@ -185,6 +204,8 @@ namespace AuxForeverCompanion.Core
             sb.Append("last_sent=").Append(LastBytesSent.ToString(CultureInfo.InvariantCulture)).Append('\n');
             sb.Append("last_recv=").Append(LastBytesReceived.ToString(CultureInfo.InvariantCulture)).Append('\n');
             sb.Append("last_written=").Append(LastWrittenPath ?? string.Empty).Append('\n');
+            sb.Append("last_markets_key=").Append(LastWrittenMarketsKey ?? string.Empty).Append('\n');
+            sb.Append("task_installed=").Append(TaskRegistered ? "1" : "0").Append('\n');
 
             foreach (var kv in MarketETags)
             {
