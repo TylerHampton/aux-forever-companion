@@ -12,12 +12,21 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   release:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Only publish from main on manual dispatch
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        shell: pwsh
+        run: |
+          Write-Error "Manual release dispatch must run on main (got ${{ github.ref }})."
+          exit 1
 
       - name: Run Python publisher unit tests
         run: python -m unittest discover -s publisher -v
@@ -32,6 +41,11 @@ jobs:
 
       - name: Build single-file auxForeverCompanion.exe (net48)
         run: dotnet build src/AuxForeverCompanion.App/AuxForeverCompanion.App.csproj -c Release -o out
+
+      - name: Generate GitHub Build Provenance Attestation
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: out/auxForeverCompanion.exe
 
       - name: Compute SHA-256 checksum
         id: hash
@@ -52,11 +66,14 @@ jobs:
           $tag = "${{ steps.hash.outputs.tag }}"
           $sha = "${{ steps.hash.outputs.sha256 }}"
           $notes = @"
-          Built automatically by GitHub Actions from public source code.
+          Built automatically by GitHub Actions from public source code with cryptographic GitHub Build Provenance Attestation.
 
           - File: ``auxForeverCompanion.exe`` (portable single executable, no Administrator prompt, no auto-updater)
+          - Default mode: **System Tray (Hourly)** (installs nothing in Windows; **Manual Only** and opt-in **Windows Task** also available)
           - SHA-256: ``$sha``
-          - Verify in PowerShell: ``Get-FileHash .\auxForeverCompanion.exe -Algorithm SHA256``
+          - Verify hash in PowerShell: ``Get-FileHash .\auxForeverCompanion.exe -Algorithm SHA256``
+          - Verify GitHub build attestation: ``gh attestation verify auxForeverCompanion.exe -R TylerHampton/aux-forever-companion``
           - VirusTotal lookup: https://www.virustotal.com/gui/file/$sha
+          - Code signing policy: see README.md
           "@
           gh release create $tag out/auxForeverCompanion.exe out/SHA256SUMS.txt --title "auxForever Companion $tag" --notes $notes --prerelease

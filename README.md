@@ -20,7 +20,7 @@ You should not have to take any developer's word that a desktop app is safe. Thi
 
 Do not trust any app's own claims. Use Windows' built-in tools:
 
-1. **Check the executable hash:** Run `Get-FileHash .\auxForeverCompanion.exe -Algorithm SHA256` in PowerShell and compare it against `SHA256SUMS.txt` on the GitHub Releases page (or look it up on VirusTotal).
+1. **Check the executable hash and GitHub build attestation:** Run `Get-FileHash .\auxForeverCompanion.exe -Algorithm SHA256` in PowerShell and compare it against `SHA256SUMS.txt` on the GitHub Releases page (or look it up on VirusTotal). You can also verify the cryptographic Sigstore build provenance with `gh attestation verify auxForeverCompanion.exe -R TylerHampton/aux-forever-companion`.
 2. **Watch real network, CPU, and disk activity:** Click **Open Windows Resource Monitor** in the app (or run `perfmon.exe /res`), select `auxForeverCompanion.exe`, and inspect the **Network**, **CPU**, and **Disk** tabs directly.
 3. **Inspect what left your PC and what was written:** Click **Inspect last request** to view the exact HTTP `GET` header sent, and **Open prices.lua** to read the generated Lua table in Notepad.
 
@@ -31,6 +31,13 @@ If you prefer not to run any compiled binary, [`scripts/update-prices.ps1`](scri
 ```powershell
 .\scripts\update-prices.ps1 -Region us -Market normal-alliance
 ```
+
+## Code signing policy
+
+Every release binary is compiled automatically on GitHub Actions from this public repository with cryptographic GitHub Build Provenance Attestations (Sigstore). Free Authenticode Windows code signing via SignPath Foundation is planned once the project completes SignPath's open-source onboarding review.
+
+- **Committers, reviewers, and approvers:** Repository owner [`@TylerHampton`](https://github.com/TylerHampton) (protected with multi-factor authentication).
+- **Privacy policy:** This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. When the user triggers or enables price updates, the app performs read-only HTTPS `GET` requests to GitHub (`raw.githubusercontent.com`, governed by the [GitHub Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)) to download public auction house price snapshots. No cookies, telemetry, account identifiers, or local files are ever uploaded.
 
 ## Setup (maintainers: enabling the hourly Blizzard publisher)
 
