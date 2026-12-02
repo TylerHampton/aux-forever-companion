@@ -238,12 +238,23 @@ namespace AuxForeverCompanion.Tests
                 }
             });
 
+            Run("AppConfig defaults to System Tray and never defaults to Windows Task Scheduler", () =>
+            {
+                var fresh = new AppConfig();
+                Assert(fresh.RunMode == RunModes.Tray, "default run mode is tray");
+                Assert(RunModes.Normalize(null) == RunModes.Tray, "null normalizes to tray");
+                Assert(RunModes.Normalize("unknown") == RunModes.Tray, "unknown normalizes to tray");
+                Assert(RunModes.Normalize("manual") == RunModes.Manual, "manual preserved");
+                Assert(RunModes.Normalize("scheduler") == RunModes.Scheduler, "opt-in scheduler preserved");
+            });
+
             Run("TaskSchedulerHelper never requests elevated privileges", () =>
             {
                 string args = TaskSchedulerHelper.BuildCreateArguments(@"C:\Tools\auxForeverCompanion.exe");
                 Assert(args.IndexOf("/RL HIGHEST", StringComparison.OrdinalIgnoreCase) < 0, "never uses highest privileges");
                 Assert(args.IndexOf("--once", StringComparison.Ordinal) >= 0, "runs headless --once");
                 Assert(args.IndexOf(TaskSchedulerHelper.TaskName, StringComparison.Ordinal) >= 0, "task name present");
+                Assert(TaskSchedulerHelper.BuildDeleteArguments().IndexOf(TaskSchedulerHelper.TaskName, StringComparison.Ordinal) >= 0, "delete args reference task name");
             });
 
             Console.WriteLine("Done: " + _passed + " passed, " + _failed + " failed.");

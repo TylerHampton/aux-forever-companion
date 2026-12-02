@@ -163,16 +163,16 @@
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
 
-                                    <Border x:Name="ModeSchedulerCard" Grid.Column="0" Background="#2A2312" BorderBrush="#E5BE5B" BorderThickness="1"
-                                            Padding="10,8" Cursor="Hand" MouseLeftButtonUp="ModeScheduler_Click">
+                                    <Border x:Name="ModeTrayCard" Grid.Column="0" Background="#2A2312" BorderBrush="#E5BE5B" BorderThickness="1"
+                                            Padding="10,8" Cursor="Hand" MouseLeftButtonUp="ModeTray_Click">
                                         <StackPanel>
                                             <DockPanel>
                                                 <Border DockPanel.Dock="Right" Background="#3A3018" Padding="5,1">
-                                                    <TextBlock Text="Best" Foreground="#E5BE5B" FontSize="10.5"/>
+                                                    <TextBlock Text="Default" Foreground="#E5BE5B" FontSize="10.5"/>
                                                 </Border>
-                                                <TextBlock Text="Zero-Background Hourly" Foreground="#F2D48A" FontWeight="SemiBold" FontSize="12"/>
+                                                <TextBlock Text="System Tray (Hourly)" Foreground="#F2D48A" FontWeight="SemiBold" FontSize="12"/>
                                             </DockPanel>
-                                            <TextBlock Text="Task Scheduler runs 1s/hr, then exits completely." Foreground="#A8A8A8" TextWrapping="Wrap" Margin="0,4,0,0" FontSize="11.5"/>
+                                            <TextBlock Text="Stays open in your tray and updates hourly. Installs nothing in Windows." Foreground="#A8A8A8" TextWrapping="Wrap" Margin="0,4,0,0" FontSize="11.5"/>
                                         </StackPanel>
                                     </Border>
 
@@ -184,17 +184,32 @@
                                         </StackPanel>
                                     </Border>
 
-                                    <Border x:Name="ModeTrayCard" Grid.Column="4" Background="#1C1C1C" BorderBrush="#303030" BorderThickness="1"
-                                            Padding="10,8" Cursor="Hand" MouseLeftButtonUp="ModeTray_Click">
+                                    <Border x:Name="ModeSchedulerCard" Grid.Column="4" Background="#1C1C1C" BorderBrush="#303030" BorderThickness="1"
+                                            Padding="10,8" Cursor="Hand" MouseLeftButtonUp="ModeScheduler_Click">
                                         <StackPanel>
-                                            <TextBlock Text="System Tray" Foreground="#EBEBEB" FontWeight="SemiBold" FontSize="12"/>
-                                            <TextBlock Text="Stays minimized in tray and checks hourly until Quit." Foreground="#A8A8A8" TextWrapping="Wrap" Margin="0,4,0,0" FontSize="11.5"/>
+                                            <DockPanel>
+                                                <Border DockPanel.Dock="Right" Background="#242424" Padding="5,1">
+                                                    <TextBlock Text="Opt-in" Foreground="#A8A8A8" FontSize="10.5"/>
+                                                </Border>
+                                                <TextBlock Text="Windows Task" Foreground="#EBEBEB" FontWeight="SemiBold" FontSize="12"/>
+                                            </DockPanel>
+                                            <TextBlock Text="Creates a Windows Scheduled Task (1s/hr, 0 MB when closed)." Foreground="#A8A8A8" TextWrapping="Wrap" Margin="0,4,0,0" FontSize="11.5"/>
                                         </StackPanel>
                                     </Border>
                                 </Grid>
 
                                 <Border Background="#0E0E0E" BorderBrush="#242424" BorderThickness="1" Padding="9,6">
-                                    <TextBlock x:Name="ModeDetailText" Foreground="#A8A8A8" TextWrapping="Wrap" FontSize="11.5"/>
+                                    <DockPanel>
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                                            <Button x:Name="RemoveTaskButton" Content="Remove Windows Task" Style="{StaticResource AuxButton}"
+                                                    Foreground="#E8574A" Padding="8,3" FontSize="11.5" Visibility="Collapsed"
+                                                    Click="RemoveTask_Click" Margin="0,0,6,0"/>
+                                            <Button x:Name="QuitAppButton" Content="Quit App" Style="{StaticResource AuxButton}"
+                                                    Padding="8,3" FontSize="11.5" Visibility="Collapsed"
+                                                    Click="QuitApp_Click"/>
+                                        </StackPanel>
+                                        <TextBlock x:Name="ModeDetailText" Foreground="#A8A8A8" TextWrapping="Wrap" FontSize="11.5" VerticalAlignment="Center"/>
+                                    </DockPanel>
                                 </Border>
                             </StackPanel>
                         </Border>

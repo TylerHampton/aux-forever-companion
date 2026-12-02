@@ -8,15 +8,15 @@ namespace AuxForeverCompanion.Core
 {
     public static class RunModes
     {
-        public const string Scheduler = "scheduler";
-        public const string Manual = "manual";
         public const string Tray = "tray";
+        public const string Manual = "manual";
+        public const string Scheduler = "scheduler";
 
         public static string Normalize(string mode)
         {
             if (string.Equals(mode, Manual, StringComparison.OrdinalIgnoreCase)) return Manual;
-            if (string.Equals(mode, Tray, StringComparison.OrdinalIgnoreCase)) return Tray;
-            return Scheduler;
+            if (string.Equals(mode, Scheduler, StringComparison.OrdinalIgnoreCase)) return Scheduler;
+            return Tray;
         }
     }
 
@@ -39,7 +39,7 @@ namespace AuxForeverCompanion.Core
             WowForeverFolder = string.Empty;
             Region = "us";
             Markets = new List<string> { "normal-alliance" };
-            RunMode = RunModes.Scheduler;
+            RunMode = RunModes.Tray;
             MarketETags = new Dictionary<string, string>(StringComparer.Ordinal);
             LastRequestText = string.Empty;
             LastWrittenPath = string.Empty;

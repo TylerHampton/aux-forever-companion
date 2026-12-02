@@ -11,9 +11,9 @@ You should not have to take any developer's word that a desktop app is safe. Thi
 - **No uploads, no login, no telemetry:** The app only issues HTTPS `GET` requests to the public `data` branch of this repository (`raw.githubusercontent.com`). Cookies and HTTP redirects are disabled in code.
 - **No Lua code downloaded:** The app downloads strictly plain integer JSON data, rejects any non-integer field or unsafe market slug, and writes a static data-only `prices.lua` table locally.
 - **Never touches `WTF` or `SavedVariables`:** The app refuses any path inside `WTF` or `SavedVariables`. It writes only `Interface\AddOns\auxForever_AppData\prices.lua` and `auxForever_AppData.toc`.
-- **Zero background compute by default:** In **Zero-Background Hourly** mode, Windows Task Scheduler runs `auxForeverCompanion.exe --once` for about 1 second once per hour under your normal user account (no Administrator prompt), then exits completely: 0% CPU and 0 MB RAM while you play. You can also switch to **Manual Only** or **System Tray** anytime.
+- **Installs nothing in Windows by default:** By default, **System Tray (Hourly)** keeps the app visible in your Windows system tray, checks once per hour (~0% CPU idle), and exits completely when you click **Quit**. You can switch to **Manual Only** (zero background process), or explicitly opt into **Windows Task** (which tells you the exact user-level task name `auxForeverCompanion_Hourly` it creates and how to remove it in one click or in Windows Task Scheduler).
 - **No silent auto-updater:** The app never downloads or runs new executables.
-- **Tiny native binary (~150 to 250 KB):** Built on the `.NET Framework 4.8` already included in Windows 10 and 11, with zero external NuGet packages and zero bundled Chromium/Electron browser processes.
+- **Tiny native binary (~87 KB):** Built on the `.NET Framework 4.8` already included in Windows 10 and 11, with zero external NuGet packages and zero bundled Chromium/Electron browser processes.
 - **Automated GitHub Actions builds:** Every `.exe` is compiled directly on GitHub's runners from this public repository with a published SHA-256 checksum.
 
 ## How to verify it yourself
