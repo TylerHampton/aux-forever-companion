@@ -8,13 +8,14 @@ namespace AuxForeverCompanion.App
 {
     public partial class App : Application
     {
-        public const string AppVersion = "1.0.0";
+        public const string AppVersion = "1.0.1";
         private const string SingleInstanceMutexName = @"Local\auxForeverCompanion_GUI_v1";
         private const string ShowWindowEventName = @"Local\auxForeverCompanion_ShowWindow_v1";
 
         private Mutex _instanceMutex;
         private EventWaitHandle _showEvent;
         private RegisteredWaitHandle _waitHandle;
+        private MainWindow _mainWindow;
 
         protected override async void OnStartup(StartupEventArgs e)
         {
@@ -23,18 +24,9 @@ namespace AuxForeverCompanion.App
             // Ensure modern TLS 1.2 is enabled on Windows 10/11 .NET Framework 4.8.
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
 
-            bool runOnceHeadless = false;
-            if (e != null && e.Args != null)
-            {
-                for (int i = 0; i < e.Args.Length; i++)
-                {
-                    if (string.Equals(e.Args[i], "--once", StringComparison.OrdinalIgnoreCase))
-                    {
-                        runOnceHeadless = true;
-                        break;
-                    }
-                }
-            }
+            string[] args = e != null ? e.Args : null;
+            bool runOnceHeadless = StartupHelper.IsOnceArg(args);
+            bool startMinimized = StartupHelper.IsMinimizedArg(args);
 
             if (runOnceHeadless)
             {
@@ -61,22 +53,26 @@ namespace AuxForeverCompanion.App
             _instanceMutex = new Mutex(true, SingleInstanceMutexName, out createdNew);
             if (!createdNew)
             {
-                // Another GUI instance is already open (likely minimized in System Tray): bring it to the front.
-                try
+                // Another GUI instance is already open (likely minimized in System Tray): bring it to the front
+                // unless this duplicate launch was an automatic --minimized startup.
+                if (!startMinimized)
                 {
-                    using (var existing = EventWaitHandle.OpenExisting(ShowWindowEventName))
+                    try
                     {
-                        existing.Set();
+                        using (var existing = EventWaitHandle.OpenExisting(ShowWindowEventName))
+                        {
+                            existing.Set();
+                        }
                     }
+                    catch { }
                 }
-                catch { }
                 Shutdown(0);
                 return;
             }
 
             var mainWindow = new MainWindow();
+            _mainWindow = mainWindow;
             MainWindow = mainWindow;
-            mainWindow.Show();
 
             try
             {
@@ -88,12 +84,22 @@ namespace AuxForeverCompanion.App
                 }, null, Timeout.Infinite, executeOnlyOnce: false);
             }
             catch { }
+
+            if (startMinimized)
+            {
+                await mainWindow.StartInTrayAsync();
+            }
+            else
+            {
+                mainWindow.Show();
+            }
         }
 
         protected override void OnExit(ExitEventArgs e)
         {
             try
             {
+                if (_mainWindow != null) _mainWindow.DisposeResources();
                 if (_waitHandle != null) _waitHandle.Unregister(null);
                 if (_showEvent != null) _showEvent.Dispose();
                 if (_instanceMutex != null) _instanceMutex.Dispose();
