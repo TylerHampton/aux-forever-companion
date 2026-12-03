@@ -35,6 +35,7 @@ namespace AuxForeverCompanion.Core
         public string LastWrittenPath { get; set; }
         public string LastWrittenMarketsKey { get; set; }
         public bool TaskRegistered { get; set; }
+        public bool StartWithWindows { get; set; }
 
         public AppConfig()
         {
@@ -47,6 +48,7 @@ namespace AuxForeverCompanion.Core
             LastWrittenPath = string.Empty;
             LastWrittenMarketsKey = string.Empty;
             TaskRegistered = false;
+            StartWithWindows = false;
         }
 
         public string GetCurrentMarketsKey()
@@ -170,6 +172,10 @@ namespace AuxForeverCompanion.Core
                 {
                     cfg.TaskRegistered = (val == "1" || string.Equals(val, "true", StringComparison.OrdinalIgnoreCase));
                 }
+                else if (key == "start_with_windows")
+                {
+                    cfg.StartWithWindows = (val == "1" || string.Equals(val, "true", StringComparison.OrdinalIgnoreCase));
+                }
                 else if (key.StartsWith("etag.", StringComparison.Ordinal))
                 {
                     string mKey = key.Substring(5);
@@ -206,6 +212,7 @@ namespace AuxForeverCompanion.Core
             sb.Append("last_written=").Append(LastWrittenPath ?? string.Empty).Append('\n');
             sb.Append("last_markets_key=").Append(LastWrittenMarketsKey ?? string.Empty).Append('\n');
             sb.Append("task_installed=").Append(TaskRegistered ? "1" : "0").Append('\n');
+            sb.Append("start_with_windows=").Append(StartWithWindows ? "1" : "0").Append('\n');
 
             foreach (var kv in MarketETags)
             {

@@ -69,7 +69,7 @@ jobs:
           Built automatically by GitHub Actions from public source code with cryptographic GitHub Build Provenance Attestation.
 
           - File: ``auxForeverCompanion.exe`` (portable single executable, no Administrator prompt, no auto-updater)
-          - Default mode: **System Tray (Hourly)** (installs nothing in Windows; **Manual Only** and opt-in **Windows Task** also available)
+          - Default mode: **System Tray (Hourly)** (installs nothing in Windows; optional opt-in **Start minimized in tray with Windows** checkbox with confirmation and 1-click removal, plus **Manual Only** and opt-in **Windows Task**)
           - SHA-256: ``$sha``
           - Verify hash in PowerShell: ``Get-FileHash .\auxForeverCompanion.exe -Algorithm SHA256``
           - Verify GitHub build attestation: ``gh attestation verify auxForeverCompanion.exe -R TylerHampton/aux-forever-companion``

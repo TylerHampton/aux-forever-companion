@@ -42,6 +42,8 @@ namespace AuxForeverCompanion.App
         private AppConfig _config;
         private ManifestData _manifest;
         private bool _isLoadingUi = true;
+        private bool _initialized;
+        private bool _disposed;
         private bool _isSyncing;
         private bool _forceQuit;
 
@@ -77,11 +79,35 @@ namespace AuxForeverCompanion.App
 
         private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
         {
-            ApplyConfigToUi();
-            _isLoadingUi = false;
+            if (!_initialized)
+                await InitializeRuntimeAsync(syncImmediately: false);
             _meterTimer.Start();
             UpdateProcessMeter();
+        }
+
+        public async Task StartInTrayAsync()
+        {
+            // If the user is no longer in Tray mode, open the window normally instead of hiding in tray.
+            if (RunModes.Normalize(_config.RunMode) != RunModes.Tray)
+            {
+                Show();
+                return;
+            }
+            ShowInTaskbar = false;
+            await InitializeRuntimeAsync(syncImmediately: true);
+        }
+
+        private async Task InitializeRuntimeAsync(bool syncImmediately)
+        {
+            if (_initialized) return;
+            _initialized = true;
+            ApplyConfigToUi();
+            _isLoadingUi = false;
             await LoadManifestQuietlyAsync();
+            if (syncImmediately && AppConfig.IsValidWowForeverFolder(_config.WowForeverFolder))
+            {
+                await RunUpdateAsync(forceRefresh: false);
+            }
         }
 
         private void ApplyConfigToUi()
@@ -301,6 +327,115 @@ namespace AuxForeverCompanion.App
             }
         }
 
+        private void RemoveStartup_Click(object sender, RoutedEventArgs e)
+        {
+            var res = StartupHelper.DisableStartup();
+            _config.StartWithWindows = false;
+            ApplyRunModeVisuals(_config.RunMode, applySystemSideEffect: true);
+            if (res.Ok)
+            {
+                ModeDetailText.Text = "Removed Windows Startup entry. " + ModeDetailText.Text;
+            }
+        }
+
+        private void StartWithWindowsCheck_Click(object sender, RoutedEventArgs e)
+        {
+            bool wantOn = StartWithWindowsCheck.IsChecked == true;
+            if (!wantOn)
+            {
+                var res = StartupHelper.DisableStartup();
+                _config.StartWithWindows = false;
+                _config.Save();
+                RefreshStartupVisuals();
+                ModeDetailText.Text = res.Ok
+                    ? "Removed Windows Startup entry. Stays open in your Windows system tray and checks once an hour. Installs nothing in Windows."
+                    : ("Could not remove Windows Startup entry (" + res.Message + ").");
+                return;
+            }
+
+            // Keep checkbox unchecked until the user explicitly confirms in the transparency dialog.
+            StartWithWindowsCheck.IsChecked = false;
+            string exePath = Assembly.GetExecutingAssembly().Location;
+            string cmd = StartupHelper.BuildStartupCommand(exePath);
+            string removeCmd = StartupHelper.BuildManualRemoveCommand();
+
+            string details =
+                "What this adds:\n" +
+                "  Registry key: HKCU\\" + StartupHelper.RegistryKeyPath + "\n" +
+                "  Value name:   " + StartupHelper.RegistryValueName + "\n" +
+                "  Command:      " + cmd + "\n" +
+                "  Scope:        Current Windows user only (no Administrator rights)\n\n" +
+                "Tip: Keep auxForeverCompanion.exe in a permanent folder (such as Documents)\n" +
+                "rather than your Downloads folder before enabling this.\n\n" +
+                "How to remove it anytime:\n" +
+                "  1. Uncheck 'Start minimized in tray with Windows' in this app (or switch modes).\n" +
+                "  2. Disable it in Windows Task Manager > Startup apps (or Settings > Apps > Startup).\n" +
+                "  3. Or run in PowerShell / Command Prompt:\n" +
+                "     " + removeCmd;
+
+            bool confirmed = false;
+            var dlg = new InfoDialog(
+                "Start auxForever Companion with Windows?",
+                "This opt-in setting adds one user-level Windows Startup entry so auxForever Companion starts minimized in your system tray when you sign in and updates prices right away. Nothing is added unless you confirm below.",
+                details)
+            {
+                Owner = this
+            };
+            dlg.AddActionButton("Enable Start with Windows", () =>
+            {
+                confirmed = true;
+                dlg.Close();
+            }, accent: true);
+            dlg.ShowDialog();
+
+            if (!confirmed)
+                return;
+
+            var enableRes = StartupHelper.EnableStartup(exePath);
+            RefreshStartupVisuals();
+            _config.Save();
+            if (enableRes.Ok)
+            {
+                ModeDetailText.Text = "Stays open in your Windows system tray, launches minimized when you sign in, and checks once an hour. Uncheck below or disable in Task Manager > Startup anytime.";
+            }
+            else
+            {
+                ModeDetailText.Text = "Could not add Windows Startup entry (" + enableRes.Message + "). System Tray mode still works normally.";
+            }
+        }
+
+        private void RefreshStartupVisuals()
+        {
+            string registered = StartupHelper.GetRegisteredStartupCommand();
+            bool startupActive = !string.IsNullOrWhiteSpace(registered);
+            _config.StartWithWindows = startupActive;
+
+            bool inTray = _config.RunMode == RunModes.Tray;
+            StartupOptionRow.Visibility = inTray ? Visibility.Visible : Visibility.Collapsed;
+            RemoveStartupButton.Visibility = (!inTray && startupActive) ? Visibility.Visible : Visibility.Collapsed;
+            StartWithWindowsCheck.IsChecked = startupActive;
+
+            if (startupActive)
+            {
+                string currentExe = Assembly.GetExecutingAssembly().Location;
+                if (StartupHelper.MatchesStartupCommand(registered, currentExe))
+                {
+                    StartupStatusText.Text = "Active (visible in Task Manager > Startup)";
+                    StartupStatusText.Foreground = new SolidColorBrush(MediaColor.FromRgb(0x4D, 0xCC, 0x66));
+                }
+                else
+                {
+                    StartupStatusText.Text = "Active (different folder: uncheck & re-check to update)";
+                    StartupStatusText.Foreground = new SolidColorBrush(MediaColor.FromRgb(0xF0, 0x94, 0x3C));
+                }
+            }
+            else
+            {
+                StartupStatusText.Text = "Off (installs nothing in Windows)";
+                StartupStatusText.Foreground = new SolidColorBrush(MediaColor.FromRgb(0x78, 0x78, 0x78));
+            }
+        }
+
         private void QuitApp_Click(object sender, RoutedEventArgs e)
         {
             _forceQuit = true;
@@ -320,6 +455,11 @@ namespace AuxForeverCompanion.App
             bool taskActive;
             if (mode == RunModes.Scheduler)
             {
+                if (applySystemSideEffect && (_config.StartWithWindows || StartupHelper.IsStartupEnabled()))
+                {
+                    StartupHelper.DisableStartup();
+                    _config.StartWithWindows = false;
+                }
                 if (applySystemSideEffect)
                 {
                     string exePath = Assembly.GetExecutingAssembly().Location;
@@ -349,9 +489,14 @@ namespace AuxForeverCompanion.App
                     TaskSchedulerHelper.DisableHourlyTask();
                     _config.TaskRegistered = false;
                 }
+                if (applySystemSideEffect && (_config.StartWithWindows || StartupHelper.IsStartupEnabled()))
+                {
+                    StartupHelper.DisableStartup();
+                    _config.StartWithWindows = false;
+                }
                 taskActive = _config.TaskRegistered && TaskSchedulerHelper.IsHourlyTaskEnabled();
                 _config.TaskRegistered = taskActive;
-                note = "No tray process and no Windows Scheduled Task. Closing this window exits completely.";
+                note = "No tray process, no Windows Startup entry, and no Windows Scheduled Task. Closing this window exits completely.";
                 CloseNoteText.Text = " (exits completely on close)";
                 QuitAppButton.Visibility = Visibility.Collapsed;
                 DisableTrayMode();
@@ -365,13 +510,17 @@ namespace AuxForeverCompanion.App
                 }
                 taskActive = _config.TaskRegistered && TaskSchedulerHelper.IsHourlyTaskEnabled();
                 _config.TaskRegistered = taskActive;
-                note = "Stays open in your Windows system tray and checks once an hour. Installs nothing in Windows. Right-click the tray icon -> Quit or click Quit App to exit completely.";
+                bool startupOn = StartupHelper.IsStartupEnabled();
+                note = startupOn
+                    ? "Stays open in your Windows system tray, launches minimized when you sign in, and checks once an hour. Uncheck below or disable in Task Manager > Startup anytime."
+                    : "Stays open in your Windows system tray and checks once an hour. Installs nothing in Windows. Right-click the tray icon -> Quit or click Quit App to exit completely.";
                 CloseNoteText.Text = " (minimizes to tray)";
                 QuitAppButton.Visibility = Visibility.Visible;
                 EnableTrayMode();
             }
 
             RemoveTaskButton.Visibility = taskActive ? Visibility.Visible : Visibility.Collapsed;
+            RefreshStartupVisuals();
             ModeDetailText.Text = note;
             if (applySystemSideEffect)
                 _config.Save();
@@ -423,6 +572,7 @@ namespace AuxForeverCompanion.App
 
         public void RestoreFromTray()
         {
+            ShowInTaskbar = true;
             Show();
             WindowState = WindowState.Normal;
             Activate();
@@ -762,6 +912,13 @@ namespace AuxForeverCompanion.App
 
         private void MainWindow_Closed(object sender, EventArgs e)
         {
+            DisposeResources();
+        }
+
+        public void DisposeResources()
+        {
+            if (_disposed) return;
+            _disposed = true;
             _meterTimer.Stop();
             _trayHourlyTimer.Stop();
             if (_trayIcon != null)

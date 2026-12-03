@@ -264,6 +264,56 @@ namespace AuxForeverCompanion.Tests
                 Assert(TaskSchedulerHelper.BuildDeleteArguments().IndexOf(TaskSchedulerHelper.TaskName, StringComparison.Ordinal) >= 0, "delete args reference task name");
             });
 
+            Run("StartupHelper builds quoted --minimized user-level command and rejects unsafe paths", () =>
+            {
+                string exe = @"C:\Users\Player\Documents\auxForeverCompanion.exe";
+                string cmd = StartupHelper.BuildStartupCommand(exe);
+                Assert(cmd == "\"C:\\Users\\Player\\Documents\\auxForeverCompanion.exe\" --minimized", "quoted command with --minimized");
+                Assert(StartupHelper.MatchesStartupCommand(cmd, exe), "exact match");
+                Assert(StartupHelper.MatchesStartupCommand(cmd.ToUpperInvariant(), exe), "case-insensitive path match");
+                Assert(!StartupHelper.MatchesStartupCommand(cmd, @"D:\Other\auxForeverCompanion.exe"), "detects moved executable");
+
+                string remove = StartupHelper.BuildManualRemoveCommand();
+                Assert(remove.IndexOf("HKCU\\", StringComparison.OrdinalIgnoreCase) >= 0, "strictly user-level HKCU");
+                Assert(remove.IndexOf("HKLM\\", StringComparison.OrdinalIgnoreCase) < 0, "never touches HKLM");
+                Assert(remove.IndexOf(StartupHelper.RegistryValueName, StringComparison.Ordinal) >= 0, "names registry value");
+
+                AssertThrows<ArgumentException>(() => StartupHelper.BuildStartupCommand(""), "empty path rejected");
+                AssertThrows<ArgumentException>(() => StartupHelper.BuildStartupCommand("C:\\bad\"quote.exe"), "embedded quote rejected");
+                AssertThrows<ArgumentException>(() => StartupHelper.BuildStartupCommand("C:\\bad\nline.exe"), "newline rejected");
+
+                Assert(StartupHelper.IsMinimizedArg(new[] { "--minimized" }), "detects --minimized");
+                Assert(StartupHelper.IsMinimizedArg(new[] { "--MINIMIZED" }), "case-insensitive --minimized");
+                Assert(!StartupHelper.IsMinimizedArg(new[] { "--once" }), "--once is not --minimized");
+                Assert(StartupHelper.IsOnceArg(new[] { "--once" }), "detects --once");
+                Assert(!StartupHelper.IsOnceArg(null), "handles null args");
+            });
+
+            Run("AppConfig defaults StartWithWindows to false and persists changes", () =>
+            {
+                var fresh = new AppConfig();
+                Assert(!fresh.StartWithWindows, "StartWithWindows must default to false (opt-in)");
+
+                string tmpDir = Path.Combine(Path.GetTempPath(), "aux_cfg_startup_" + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    fresh.StartWithWindows = true;
+                    fresh.Save(tmpDir);
+                    var loaded = AppConfig.Load(tmpDir);
+                    Assert(loaded.StartWithWindows, "StartWithWindows=true persisted");
+
+                    loaded.StartWithWindows = false;
+                    loaded.Save(tmpDir);
+                    var reloaded = AppConfig.Load(tmpDir);
+                    Assert(!reloaded.StartWithWindows, "StartWithWindows=false persisted");
+                }
+                finally
+                {
+                    if (Directory.Exists(tmpDir))
+                        Directory.Delete(tmpDir, true);
+                }
+            });
+
             Console.WriteLine("Done: " + _passed + " passed, " + _failed + " failed.");
             return _failed == 0 ? 0 : 1;
         }

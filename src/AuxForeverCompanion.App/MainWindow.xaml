@@ -67,6 +67,34 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="AuxCheckBox" TargetType="CheckBox">
+            <Setter Property="Foreground" Value="#EBEBEB"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border x:Name="Box" Width="14" Height="14" Background="#0C0C0C" BorderBrush="#4A4A4A" BorderThickness="1" Margin="0,0,7,0" VerticalAlignment="Center">
+                                <Path x:Name="CheckMark" Data="M 2,6 L 5,9 L 10,3" Stroke="#141108" StrokeThickness="2" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Box" Property="Background" Value="#E5BE5B"/>
+                                <Setter TargetName="Box" Property="BorderBrush" Value="#E5BE5B"/>
+                                <Setter TargetName="CheckMark" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Box" Property="BorderBrush" Value="#E5BE5B"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
     <Border BorderBrush="#000000" BorderThickness="1" Background="#1A1A1A">
@@ -95,7 +123,7 @@
                         </Border>
                         <TextBlock Text="auxForever Companion" Foreground="#EBEBEB" FontWeight="SemiBold" FontSize="13.5" VerticalAlignment="Center"/>
                         <Border Background="#1D1D1D" BorderBrush="#333333" BorderThickness="1" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
-                            <TextBlock x:Name="VersionBadge" Text="v1.0.0" Foreground="#A8A8A8" FontFamily="Consolas" FontSize="11"/>
+                            <TextBlock x:Name="VersionBadge" Text="v1.0.1" Foreground="#A8A8A8" FontFamily="Consolas" FontSize="11"/>
                         </Border>
                     </StackPanel>
                 </DockPanel>
@@ -199,17 +227,29 @@
                                 </Grid>
 
                                 <Border Background="#0E0E0E" BorderBrush="#242424" BorderThickness="1" Padding="9,6">
-                                    <DockPanel>
-                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
-                                            <Button x:Name="RemoveTaskButton" Content="Remove Windows Task" Style="{StaticResource AuxButton}"
-                                                    Foreground="#E8574A" Padding="8,3" FontSize="11.5" Visibility="Collapsed"
-                                                    Click="RemoveTask_Click" Margin="0,0,6,0"/>
-                                            <Button x:Name="QuitAppButton" Content="Quit App" Style="{StaticResource AuxButton}"
-                                                    Padding="8,3" FontSize="11.5" Visibility="Collapsed"
-                                                    Click="QuitApp_Click"/>
-                                        </StackPanel>
-                                        <TextBlock x:Name="ModeDetailText" Foreground="#A8A8A8" TextWrapping="Wrap" FontSize="11.5" VerticalAlignment="Center"/>
-                                    </DockPanel>
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                                                <Button x:Name="RemoveStartupButton" Content="Remove Startup Entry" Style="{StaticResource AuxButton}"
+                                                        Foreground="#E8574A" Padding="8,3" FontSize="11.5" Visibility="Collapsed"
+                                                        Click="RemoveStartup_Click" Margin="0,0,6,0"/>
+                                                <Button x:Name="RemoveTaskButton" Content="Remove Windows Task" Style="{StaticResource AuxButton}"
+                                                        Foreground="#E8574A" Padding="8,3" FontSize="11.5" Visibility="Collapsed"
+                                                        Click="RemoveTask_Click" Margin="0,0,6,0"/>
+                                                <Button x:Name="QuitAppButton" Content="Quit App" Style="{StaticResource AuxButton}"
+                                                        Padding="8,3" FontSize="11.5" Visibility="Collapsed"
+                                                        Click="QuitApp_Click"/>
+                                            </StackPanel>
+                                            <TextBlock x:Name="ModeDetailText" Foreground="#A8A8A8" TextWrapping="Wrap" FontSize="11.5" VerticalAlignment="Center"/>
+                                        </DockPanel>
+
+                                        <Border x:Name="StartupOptionRow" BorderBrush="#202020" BorderThickness="0,1,0,0" Margin="0,6,0,0" Padding="0,6,0,0" Visibility="Collapsed">
+                                            <DockPanel>
+                                                <TextBlock x:Name="StartupStatusText" DockPanel.Dock="Right" Text="Off (installs nothing in Windows)" Foreground="#787878" FontSize="11.5" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                                <CheckBox x:Name="StartWithWindowsCheck" Content="Start minimized in tray with Windows (opt-in)" Style="{StaticResource AuxCheckBox}" Click="StartWithWindowsCheck_Click"/>
+                                            </DockPanel>
+                                        </Border>
+                                    </StackPanel>
                                 </Border>
                             </StackPanel>
                         </Border>
