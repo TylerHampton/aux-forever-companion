@@ -19,20 +19,22 @@ jobs:
   release:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Only publish from main on manual dispatch
         if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        env:
+          CURRENT_REF: ${{ github.ref }}
         shell: pwsh
         run: |
-          Write-Error "Manual release dispatch must run on main (got ${{ github.ref }})."
+          Write-Error "Manual release dispatch must run on main (got $env:CURRENT_REF)."
           exit 1
 
       - name: Run Python publisher unit tests
         run: python -m unittest discover -s publisher -v
 
       - name: Setup .NET 8 SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: '8.0.x'
 
@@ -43,35 +45,44 @@ jobs:
         run: dotnet build src/AuxForeverCompanion.App/AuxForeverCompanion.App.csproj -c Release -o out
 
       - name: Generate GitHub Build Provenance Attestation
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-path: out/auxForeverCompanion.exe
 
       - name: Compute SHA-256 checksum
         id: hash
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
         shell: pwsh
         run: |
           $exe = "out/auxForeverCompanion.exe"
           $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  auxForeverCompanion.exe" | Set-Content -Path "out/SHA256SUMS.txt" -Encoding ascii
+          $tag = if (-not [string]::IsNullOrWhiteSpace($env:INPUT_TAG)) { $env:INPUT_TAG.Trim() } else { $env:REF_NAME }
+          if ($tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$') {
+            Write-Error "Invalid release tag format: $tag"
+            exit 1
+          }
           "sha256=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          $tag = if ("${{ github.event.inputs.tag }}" -ne "") { "${{ github.event.inputs.tag }}" } else { "${{ github.ref_name }}" }
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.hash.outputs.tag }}
+          RELEASE_SHA: ${{ steps.hash.outputs.sha256 }}
         shell: pwsh
         run: |
-          $tag = "${{ steps.hash.outputs.tag }}"
-          $sha = "${{ steps.hash.outputs.sha256 }}"
+          $tag = $env:RELEASE_TAG
+          $sha = $env:RELEASE_SHA
           $notes = @"
           Built automatically by GitHub Actions from public source code with cryptographic GitHub Build Provenance Attestation.
 
           - File: ``auxForeverCompanion.exe`` (portable single executable, no Administrator prompt, no auto-updater)
           - Default mode: **System Tray (Hourly)** (installs nothing in Windows; optional opt-in **Start minimized in tray with Windows** checkbox with confirmation and 1-click removal, plus **Manual Only** and opt-in **Windows Task**)
           - SHA-256: ``$sha``
-          - Verify hash in PowerShell: ``Get-FileHash .\auxForeverCompanion.exe -Algorithm SHA256``
+          - Verify hash in PowerShell: ``Get-FileHash -LiteralPath '.\auxForeverCompanion.exe' -Algorithm SHA256``
           - Verify GitHub build attestation: ``gh attestation verify auxForeverCompanion.exe -R TylerHampton/aux-forever-companion``
           - VirusTotal lookup: https://www.virustotal.com/gui/file/$sha
           - Code signing policy: see README.md

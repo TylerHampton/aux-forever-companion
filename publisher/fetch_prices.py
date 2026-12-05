@@ -306,6 +306,40 @@ class FetchResult:
 
 TRANSIENT_HTTP_CODES = {429, 500, 502, 503, 504}
 DEFAULT_RETRY_DELAYS = (2.0, 6.0)
+ALLOWED_BLIZZARD_HOSTS = {f"{r}.api.blizzard.com" for r in REGIONS}
+
+
+def validate_blizzard_url(url: str, region: Optional[str] = None) -> str:
+    """Require an official HTTPS Blizzard API URL so OAuth Bearer tokens can never leak off-host."""
+    if not isinstance(url, str) or not url:
+        raise ValueError("Blizzard API URL must be a non-empty string.")
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme != "https":
+        raise ValueError(f"Blocked non-HTTPS Blizzard API URL: {url}")
+    if parsed.username or parsed.password or parsed.port is not None:
+        raise ValueError(f"Blocked Blizzard API URL with userinfo or custom port: {url}")
+    host = (parsed.hostname or "").lower()
+    if region is not None:
+        expected = f"{region.lower()}.api.blizzard.com"
+        if host != expected:
+            raise ValueError(f"Blocked Blizzard API URL outside {expected}: {url}")
+    elif host not in ALLOWED_BLIZZARD_HOSTS:
+        raise ValueError(f"Blocked non-Blizzard API host: {host or url}")
+    return url
+
+
+class _BlizzardSafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Block any redirect outside official Blizzard API/OAuth hosts."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        parsed = urllib.parse.urlsplit(target)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "https" or parsed.username or parsed.password or parsed.port is not None:
+            raise urllib.error.HTTPError(req.full_url, code, f"Blocked unsafe redirect to {target}", headers, fp)
+        if host not in ALLOWED_BLIZZARD_HOSTS and host != "oauth.battle.net":
+            raise urllib.error.HTTPError(req.full_url, code, f"Blocked off-host redirect to {host}", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 class BlizzardClient:
@@ -318,14 +352,17 @@ class BlizzardClient:
         timeout: int = 60,
         retry_delays: Tuple[float, ...] = DEFAULT_RETRY_DELAYS,
         sleep_fn=time.sleep,
-        urlopen_fn=urllib.request.urlopen,
+        urlopen_fn=None,
     ) -> None:
         self.client_id = client_id
         self.client_secret = client_secret
         self.timeout = timeout
         self.retry_delays = retry_delays
         self._sleep = sleep_fn
-        self._urlopen = urlopen_fn
+        if urlopen_fn is None:
+            self._urlopen = urllib.request.build_opener(_BlizzardSafeRedirectHandler()).open
+        else:
+            self._urlopen = urlopen_fn
         self._token: Optional[str] = None
 
     def _open_with_retry(self, req: urllib.request.Request, label: str):
@@ -389,7 +426,13 @@ class BlizzardClient:
         self._token = token
         return token
 
-    def get_json(self, url: str, if_modified_since: Optional[str] = None) -> FetchResult:
+    def get_json(
+        self,
+        url: str,
+        if_modified_since: Optional[str] = None,
+        expected_region: Optional[str] = None,
+    ) -> FetchResult:
+        validate_blizzard_url(url, region=expected_region)
         for auth_try in range(2):
             token = self.get_token(force_refresh=(auth_try > 0))
             headers = {
@@ -449,7 +492,7 @@ def discover_region_houses(client: BlizzardClient, region: str) -> Dict[int, Dic
     """Discover unique auction house entries for a Forever region."""
     base = f"https://{region}.api.blizzard.com"
     ns = f"dynamic-forever-{region}"
-    rulesets_res = client.get_json(f"{base}/data/wow/ruleset/index?namespace={ns}")
+    rulesets_res = client.get_json(f"{base}/data/wow/ruleset/index?namespace={ns}", expected_region=region)
     if rulesets_res.status != 200 or not rulesets_res.data:
         raise RuntimeError(f"[{region}] Failed to fetch ruleset index (HTTP {rulesets_res.status})")
 
@@ -461,15 +504,20 @@ def discover_region_houses(client: BlizzardClient, region: str) -> Dict[int, Dic
         if not isinstance(rs_id, int):
             continue
         # Blizzard changed between /auctions/index and /auctions/ during launch; try both.
-        idx_res = client.get_json(f"{base}/data/wow/ruleset/{rs_id}/auctions/index?namespace={ns}")
+        idx_res = client.get_json(f"{base}/data/wow/ruleset/{rs_id}/auctions/index?namespace={ns}", expected_region=region)
         if idx_res.status == 404:
-            idx_res = client.get_json(f"{base}/data/wow/ruleset/{rs_id}/auctions/?namespace={ns}")
+            idx_res = client.get_json(f"{base}/data/wow/ruleset/{rs_id}/auctions/?namespace={ns}", expected_region=region)
         if idx_res.status != 200 or not idx_res.data:
             continue
         for entry in idx_res.data.get("auctions") or []:
             hid = entry.get("id")
             href = (entry.get("key") or {}).get("href")
             if isinstance(hid, int) and href and hid not in houses:
+                try:
+                    validate_blizzard_url(href, region=region)
+                except ValueError as exc:
+                    print(f"[{region}] WARNING: ignoring unexpected house href for {hid}: {exc}", file=sys.stderr)
+                    continue
                 name_obj = entry.get("name")
                 en_name = name_obj.get("en_US") if isinstance(name_obj, dict) else str(name_obj or "")
                 houses[hid] = {"id": hid, "href": href, "name": en_name}
@@ -542,7 +590,7 @@ def publish_all(out_dir: Path, state_dir: Path, regions: Tuple[str, ...] = REGIO
             prev_comm_lm = state.get("comm_last_modified")
 
             try:
-                reg_res = client.get_json(reg_url, if_modified_since=prev_reg_lm)
+                reg_res = client.get_json(reg_url, if_modified_since=prev_reg_lm, expected_region=region)
             except Exception as exc:
                 print(f"[{region}/{slug}] WARNING: regular fetch failed: {exc}", file=sys.stderr)
                 continue
@@ -552,7 +600,11 @@ def publish_all(out_dir: Path, state_dir: Path, regions: Tuple[str, ...] = REGIO
                 comm_unchanged = True
                 if prev_comm_href:
                     try:
-                        probe = client.get_json(ensure_namespace(prev_comm_href, ns), if_modified_since=prev_comm_lm)
+                        probe = client.get_json(
+                            ensure_namespace(prev_comm_href, ns),
+                            if_modified_since=prev_comm_lm,
+                            expected_region=region,
+                        )
                         comm_unchanged = (probe.status == 304)
                     except Exception as exc:
                         print(f"[{region}/{slug}] WARNING: commodities probe failed: {exc}", file=sys.stderr)
@@ -563,7 +615,7 @@ def publish_all(out_dir: Path, state_dir: Path, regions: Tuple[str, ...] = REGIO
                     continue
                 # Commodities changed while regular auctions stayed 304; fetch full regular list to merge cleanly.
                 try:
-                    reg_res = client.get_json(reg_url)
+                    reg_res = client.get_json(reg_url, expected_region=region)
                 except Exception as exc:
                     print(f"[{region}/{slug}] WARNING: full regular refetch failed: {exc}", file=sys.stderr)
                     continue
@@ -577,7 +629,7 @@ def publish_all(out_dir: Path, state_dir: Path, regions: Tuple[str, ...] = REGIO
             comm_lm: Optional[str] = None
             if comm_href:
                 try:
-                    comm_res = client.get_json(ensure_namespace(comm_href, ns))
+                    comm_res = client.get_json(ensure_namespace(comm_href, ns), expected_region=region)
                     if comm_res.status == 200 and comm_res.data:
                         commodity_auctions = comm_res.data.get("auctions") or []
                         comm_lm = comm_res.last_modified

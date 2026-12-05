@@ -314,6 +314,114 @@ namespace AuxForeverCompanion.Tests
                 }
             });
 
+            Run("SystemPaths resolves System32 executables and rejects unsafe names", () =>
+            {
+                string resolved = SystemPaths.ResolveSystem32Exe("schtasks.exe", @"C:\Windows\System32");
+                Assert(resolved == Path.Combine(@"C:\Windows\System32", "schtasks.exe"), "resolves under System32");
+                AssertThrows<ArgumentException>(() => SystemPaths.ResolveSystem32Exe(""), "empty name rejected");
+                AssertThrows<ArgumentException>(() => SystemPaths.ResolveSystem32Exe(@"..\schtasks.exe"), "traversal rejected");
+                AssertThrows<ArgumentException>(() => SystemPaths.ResolveSystem32Exe(@"C:\evil\schtasks.exe"), "full path rejected");
+                AssertThrows<ArgumentException>(() => SystemPaths.ResolveSystem32Exe("script.bat"), "non-exe rejected");
+            });
+
+            Run("TaskSchedulerHelper rejects quotes, newlines, and overly long paths", () =>
+            {
+                AssertThrows<ArgumentException>(() => TaskSchedulerHelper.BuildCreateArguments("C:\\bad\"quote.exe"), "quote rejected");
+                AssertThrows<ArgumentException>(() => TaskSchedulerHelper.BuildCreateArguments("C:\\bad\nline.exe"), "newline rejected");
+                AssertThrows<ArgumentException>(() => TaskSchedulerHelper.BuildCreateArguments("C:\\bad\rline.exe"), "cr rejected");
+                string tooLong = "C:\\" + new string('a', 260) + ".exe";
+                AssertThrows<ArgumentException>(() => TaskSchedulerHelper.BuildCreateArguments(tooLong), "over 261 chars rejected");
+                var res = TaskSchedulerHelper.EnableHourlyTask(tooLong);
+                Assert(!res.Ok, "EnableHourlyTask returns failure on invalid path");
+            });
+
+            Run("SelfVerifier builds literal single-quoted PowerShell command and enforces URL allowlist", () =>
+            {
+                string trickyPath = @"C:\Users\O'Brien\Test$(calc)\[1]\auxForeverCompanion.exe";
+                string cmd = SelfVerifier.BuildPowerShellHashCommand(trickyPath);
+                Assert(cmd.IndexOf("-LiteralPath '", StringComparison.Ordinal) >= 0, "uses single-quoted -LiteralPath");
+                Assert(cmd.IndexOf("O''Brien", StringComparison.Ordinal) >= 0, "escapes embedded single quote");
+                Assert(cmd.IndexOf('"') < 0, "never uses double quotes that expand $()");
+
+                Assert(SelfVerifier.IsSafeExternalUrl(SelfVerifier.RepoUrl), "github repo allowed");
+                Assert(SelfVerifier.IsSafeExternalUrl(SelfVerifier.BuildVirusTotalUrl("abcdef")), "virustotal allowed");
+                Assert(!SelfVerifier.IsSafeExternalUrl("http://github.com/TylerHampton/aux-forever-companion"), "http blocked");
+                Assert(!SelfVerifier.IsSafeExternalUrl("file:///C:/Windows/System32/calc.exe"), "file scheme blocked");
+                Assert(!SelfVerifier.IsSafeExternalUrl("https://evil.example/aux"), "unknown host blocked");
+                Assert(!SelfVerifier.IsSafeExternalUrl("https://github.com@evil.example/aux"), "userinfo blocked");
+                Assert(!SelfVerifier.IsSafeExternalUrl("https://github.com:8443/aux"), "custom port blocked");
+            });
+
+            Run("LuaWriter validates prices.lua path and allows unrelated WTF prefixes", () =>
+            {
+                string validPath = Path.Combine(Path.Combine(Path.Combine(Path.Combine(Path.GetTempPath(), "_forever_"), "Interface"), "AddOns"), Path.Combine("auxForever_AppData", "prices.lua"));
+                Assert(LuaWriter.IsSafePricesFilePath(validPath), "valid prices.lua path accepted");
+                Assert(!LuaWriter.IsSafePricesFilePath(Path.Combine(Path.GetTempPath(), "win.ini")), "unrelated file rejected");
+                Assert(!LuaWriter.IsSafePricesFilePath(Path.Combine(Path.Combine(Path.Combine(Path.GetTempPath(), "WTF"), "Interface"), Path.Combine("AddOns", Path.Combine("auxForever_AppData", "prices.lua")))), "WTF path rejected");
+                Assert(!LuaWriter.IsSafePricesFilePath(validPath + "\" /p"), "quote in path rejected");
+
+                // Folder whose username happens to start with WTF must not be falsely blocked.
+                string okUserDir = Path.Combine(Path.Combine(Path.GetTempPath(), "WTFPlayer"), "_forever_");
+                string target = LuaWriter.ResolveTargetAddonDirectory(okUserDir);
+                Assert(target.EndsWith("auxForever_AppData", StringComparison.Ordinal), "WTFPlayer prefix allowed");
+            });
+
+            Run("SyncEngine logs manifest fetch and rejects non-WoW target folders before network calls", () =>
+            {
+                string tmpRoot = Path.Combine(Path.GetTempPath(), "aux_comp_sec_" + Guid.NewGuid().ToString("N"));
+                string badFolder = Path.Combine(tmpRoot, "NotWowFolder");
+                string dataDir = Path.Combine(tmpRoot, "appdata");
+                Directory.CreateDirectory(badFolder);
+
+                try
+                {
+                    int httpCalls = 0;
+                    string manifestJson = "{\"v\":1,\"u\":1796026500,\"regions\":{\"us\":{\"normal-alliance\":{\"label\":\"Normal - Alliance\",\"ruleset\":\"normal\",\"faction\":\"alliance\",\"house\":111,\"u\":1796026500,\"n\":100}}}}";
+                    var handler = new FakeHandler(req =>
+                    {
+                        httpCalls++;
+                        var msg = new HttpResponseMessage(HttpStatusCode.OK);
+                        msg.Content = new StringContent(manifestJson, Encoding.UTF8, "application/json");
+                        return msg;
+                    });
+
+                    using (var fetcher = new PriceFetcher(handler))
+                    {
+                        var engine = new SyncEngine(fetcher, "1.0.2", dataDir);
+                        var badCfg = new AppConfig
+                        {
+                            WowForeverFolder = badFolder,
+                            Region = "us",
+                            Markets = new List<string> { "normal-alliance" }
+                        };
+
+                        var failRes = engine.SyncOnceAsync(badCfg).GetAwaiter().GetResult();
+                        Assert(!failRes.Success, "non-WoW folder rejected");
+                        Assert(httpCalls == 0, "no network request made for invalid folder");
+
+                        // Manifest fetch must be logged in ActivityLog and recorded in LastRequestText when empty.
+                        var manifest = engine.FetchManifestAsync(badCfg).GetAwaiter().GetResult();
+                        Assert(manifest.Regions.ContainsKey("us"), "manifest parsed");
+                        Assert(badCfg.LastBytesSent > 0, "manifest request bytes recorded");
+                        Assert(badCfg.LastRequestText.IndexOf("/index.json", StringComparison.Ordinal) >= 0, "manifest request captured");
+                        string[] logLines = AppConfig.ReadActivityLog(dataDir);
+                        bool foundManifestLog = false;
+                        for (int i = 0; i < logLines.Length; i++)
+                        {
+                            if (logLines[i].IndexOf("index.json", StringComparison.Ordinal) >= 0 &&
+                                logLines[i].IndexOf("[market list]", StringComparison.Ordinal) >= 0)
+                                foundManifestLog = true;
+                        }
+                        Assert(foundManifestLog, "manifest GET recorded in activity log");
+                    }
+                }
+                finally
+                {
+                    if (Directory.Exists(tmpRoot))
+                        Directory.Delete(tmpRoot, true);
+                }
+            });
+
             Console.WriteLine("Done: " + _passed + " passed, " + _failed + " failed.");
             return _failed == 0 ? 0 : 1;
         }
