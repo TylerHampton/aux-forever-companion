@@ -8,7 +8,7 @@ namespace AuxForeverCompanion.App
 {
     public partial class App : Application
     {
-        public const string AppVersion = "1.0.1";
+        public const string AppVersion = "1.0.2";
         private const string SingleInstanceMutexName = @"Local\auxForeverCompanion_GUI_v1";
         private const string ShowWindowEventName = @"Local\auxForeverCompanion_ShowWindow_v1";
 
@@ -21,8 +21,10 @@ namespace AuxForeverCompanion.App
         {
             base.OnStartup(e);
 
-            // Ensure modern TLS 1.2 is enabled on Windows 10/11 .NET Framework 4.8.
-            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            // On .NET Framework 4.8, SystemDefault (0) lets Windows Schannel negotiate TLS 1.2 and TLS 1.3.
+            // Only enable TLS 1.2 explicitly if the runtime is not already set to SystemDefault.
+            if (ServicePointManager.SecurityProtocol != SecurityProtocolType.SystemDefault)
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
 
             string[] args = e != null ? e.Args : null;
             bool runOnceHeadless = StartupHelper.IsOnceArg(args);

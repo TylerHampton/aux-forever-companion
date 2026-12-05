@@ -43,9 +43,30 @@ namespace AuxForeverCompanion.Core
 
         public async Task<ManifestData> FetchManifestAsync(CancellationToken ct = default(CancellationToken))
         {
+            return await FetchManifestAsync(null, ct).ConfigureAwait(false);
+        }
+
+        public async Task<ManifestData> FetchManifestAsync(AppConfig config, CancellationToken ct = default(CancellationToken))
+        {
             string url = PriceFetcher.BuildManifestUrl();
             var receipt = await _fetcher.GetAsync(url, null, ct).ConfigureAwait(false);
-            return StrictJson.ParseManifest(receipt.Body);
+            var manifest = StrictJson.ParseManifest(receipt.Body);
+
+            string ts = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+            var logs = new List<string>
+            {
+                "[" + ts + "] GET " + url + " (sent " + receipt.BytesSent + " B, recv " + FormatBytes(receipt.BytesReceived) + ") [market list]"
+            };
+            try { AppConfig.AppendActivityLog(_dataDir, logs); } catch { }
+
+            if (config != null && config.LastBytesSent == 0 && string.IsNullOrEmpty(config.LastRequestText))
+            {
+                config.LastBytesSent = receipt.BytesSent;
+                config.LastRequestText = receipt.RawRequestText.TrimEnd('\r', '\n') + "\n\n(empty body)\n";
+                try { config.Save(_dataDir); } catch { }
+            }
+
+            return manifest;
         }
 
         public async Task<SyncOutcome> SyncOnceAsync(
@@ -68,8 +89,10 @@ namespace AuxForeverCompanion.Core
 
             try
             {
-                // Verify target directory is safe before making any network call.
+                // Verify target directory is safe and looks like a WoW Forever folder before making any network call.
                 string targetAddonDir = LuaWriter.ResolveTargetAddonDirectory(config.WowForeverFolder);
+                if (!AppConfig.IsValidWowForeverFolder(config.WowForeverFolder))
+                    return Fail(logs, sw, "Selected folder does not look like a WoW Forever folder (_forever_ or containing Interface\\AddOns).");
                 string expectedPricesFile = Path.Combine(targetAddonDir, LuaWriter.PricesFileName);
                 bool pricesFileExists = File.Exists(expectedPricesFile);
 

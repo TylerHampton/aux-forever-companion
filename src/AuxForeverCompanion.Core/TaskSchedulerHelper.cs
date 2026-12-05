@@ -18,11 +18,19 @@ namespace AuxForeverCompanion.Core
     {
         public const string TaskName = "auxForeverCompanion_Hourly";
 
+        public const int MaxTaskRunLength = 261;
+
         public static string BuildCreateArguments(string exePath)
         {
             if (string.IsNullOrWhiteSpace(exePath))
                 throw new ArgumentException("Executable path is required.", "exePath");
-            string quoted = "\\\"" + exePath.Trim() + "\\\" --once";
+            string clean = exePath.Trim();
+            if (clean.IndexOf('"') >= 0 || clean.IndexOf('\r') >= 0 || clean.IndexOf('\n') >= 0)
+                throw new ArgumentException("Executable path contains invalid characters.", "exePath");
+            string taskRun = "\"" + clean + "\" --once";
+            if (taskRun.Length > MaxTaskRunLength)
+                throw new ArgumentException("Executable path is too long for Windows Task Scheduler (max 261 characters).", "exePath");
+            string quoted = "\\\"" + clean + "\\\" --once";
             return "/Create /F /SC HOURLY /MO 1 /TN \"" + TaskName + "\" /TR \"" + quoted + "\"";
         }
 
@@ -38,7 +46,16 @@ namespace AuxForeverCompanion.Core
 
         public static TaskResult EnableHourlyTask(string exePath)
         {
-            return RunSchtasks(BuildCreateArguments(exePath));
+            string args;
+            try
+            {
+                args = BuildCreateArguments(exePath);
+            }
+            catch (Exception ex)
+            {
+                return new TaskResult { Ok = false, Message = ex.Message };
+            }
+            return RunSchtasks(args);
         }
 
         public static TaskResult DisableHourlyTask()
@@ -65,7 +82,7 @@ namespace AuxForeverCompanion.Core
             {
                 var psi = new ProcessStartInfo
                 {
-                    FileName = "schtasks.exe",
+                    FileName = SystemPaths.ResolveSystem32Exe("schtasks.exe"),
                     Arguments = arguments,
                     UseShellExecute = false,
                     CreateNoWindow = true,
@@ -74,9 +91,14 @@ namespace AuxForeverCompanion.Core
                 };
                 using (var proc = Process.Start(psi))
                 {
+                    var stderrTask = proc.StandardError.ReadToEndAsync();
                     string stdout = proc.StandardOutput.ReadToEnd();
-                    string stderr = proc.StandardError.ReadToEnd();
-                    proc.WaitForExit(10000);
+                    if (!proc.WaitForExit(10000))
+                    {
+                        try { proc.Kill(); } catch { }
+                        return new TaskResult { Ok = false, Message = "schtasks.exe timed out." };
+                    }
+                    string stderr = stderrTask.Wait(2000) ? stderrTask.Result : string.Empty;
                     bool ok = proc.ExitCode == 0;
                     string msg = (ok ? stdout : stderr).Trim();
                     if (string.IsNullOrEmpty(msg))
