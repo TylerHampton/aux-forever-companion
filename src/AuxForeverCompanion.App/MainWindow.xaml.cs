@@ -103,7 +103,8 @@ namespace AuxForeverCompanion.App
             _initialized = true;
             ApplyConfigToUi();
             _isLoadingUi = false;
-            await LoadManifestQuietlyAsync();
+            if (RunModes.Normalize(_config.RunMode) != RunModes.Manual)
+                await LoadManifestQuietlyAsync();
             if (syncImmediately && AppConfig.IsValidWowForeverFolder(_config.WowForeverFolder))
             {
                 await RunUpdateAsync(forceRefresh: false);
@@ -616,8 +617,10 @@ namespace AuxForeverCompanion.App
         {
             try
             {
-                _manifest = await _engine.FetchManifestAsync();
+                _manifest = await _engine.FetchManifestAsync(_config);
                 RenderMarketChips();
+                RefreshLastSyncSummaries();
+                RefreshLogBox();
             }
             catch
             {
@@ -666,6 +669,9 @@ namespace AuxForeverCompanion.App
                     StatusHeadline.Text = "Update failed";
                     StatusSubtitle.Text = outcome.ErrorMessage ?? "Check your internet connection and WoW folder.";
                 }
+
+                if (_manifest == null && outcome.Success)
+                    await LoadManifestQuietlyAsync();
 
                 RefreshLastSyncSummaries();
                 RefreshLogBox();
@@ -769,7 +775,7 @@ namespace AuxForeverCompanion.App
 
             var dlg = new InfoDialog(
                 "Last Outbound HTTP Request",
-                "Every HTTP download sends a small request header naming the file to fetch. This is the exact text sent on the last update (no cookies, no auth token, no POST body).",
+                "Every HTTP download sends a small request header naming the file to fetch. This shows the outbound request headers constructed for the last request (no cookies, no auth token, no POST body).",
                 req,
                 _config.LastBytesSent > 0 ? ("Total request headers sent: " + _config.LastBytesSent + " bytes") : null)
             {
@@ -780,12 +786,14 @@ namespace AuxForeverCompanion.App
 
         private void OpenLua_Click(object sender, RoutedEventArgs e)
         {
-            string path = _config.LastWrittenPath;
+            string path = LuaWriter.IsSafePricesFilePath(_config.LastWrittenPath) ? _config.LastWrittenPath : null;
             if (string.IsNullOrEmpty(path) && AppConfig.IsValidWowForeverFolder(_config.WowForeverFolder))
             {
                 try
                 {
-                    path = Path.Combine(LuaWriter.ResolveTargetAddonDirectory(_config.WowForeverFolder), LuaWriter.PricesFileName);
+                    string candidate = Path.Combine(LuaWriter.ResolveTargetAddonDirectory(_config.WowForeverFolder), LuaWriter.PricesFileName);
+                    if (LuaWriter.IsSafePricesFilePath(candidate))
+                        path = candidate;
                 }
                 catch { }
             }
@@ -802,7 +810,7 @@ namespace AuxForeverCompanion.App
 
             try
             {
-                Process.Start(new ProcessStartInfo("notepad.exe", "\"" + path + "\"") { UseShellExecute = true });
+                Process.Start(new ProcessStartInfo(SystemPaths.ResolveSystem32Exe("notepad.exe"), "\"" + path + "\"") { UseShellExecute = false });
             }
             catch (Exception ex)
             {
@@ -848,7 +856,7 @@ namespace AuxForeverCompanion.App
         {
             try
             {
-                Process.Start(new ProcessStartInfo("perfmon.exe", "/res") { UseShellExecute = true });
+                Process.Start(new ProcessStartInfo(SystemPaths.ResolveSystem32Exe("perfmon.exe"), "/res") { UseShellExecute = true });
             }
             catch { }
 
@@ -875,6 +883,8 @@ namespace AuxForeverCompanion.App
 
         private static void OpenUrl(string url)
         {
+            if (!SelfVerifier.IsSafeExternalUrl(url))
+                return;
             try
             {
                 Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });

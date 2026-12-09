@@ -44,14 +44,38 @@ namespace AuxForeverCompanion.Core
             string normalized = full.Replace('/', '\\');
 
             // Defense-in-depth: refuse any path pointing into WTF or SavedVariables.
-            if (normalized.IndexOf("\\WTF", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                normalized.IndexOf("SavedVariables", StringComparison.OrdinalIgnoreCase) >= 0)
+            bool hasWtfSegment = normalized.IndexOf("\\WTF\\", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                 normalized.EndsWith("\\WTF", StringComparison.OrdinalIgnoreCase);
+            if (hasWtfSegment || normalized.IndexOf("SavedVariables", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 throw new InvalidOperationException("Refused to write inside WTF or SavedVariables.");
             }
 
             string addonsDir = Path.Combine(Path.Combine(full, "Interface"), "AddOns");
             return Path.Combine(addonsDir, AddonFolderName);
+        }
+
+        public static bool IsSafePricesFilePath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return false;
+            string trimmed = path.Trim();
+            if (trimmed.IndexOf('"') >= 0 || trimmed.IndexOf('\r') >= 0 || trimmed.IndexOf('\n') >= 0)
+                return false;
+            try
+            {
+                string full = Path.GetFullPath(trimmed).Replace('/', '\\');
+                bool hasWtfSegment = full.IndexOf("\\WTF\\", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                     full.EndsWith("\\WTF", StringComparison.OrdinalIgnoreCase);
+                if (hasWtfSegment || full.IndexOf("SavedVariables", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return false;
+                string expectedSuffix = "\\Interface\\AddOns\\" + AddonFolderName + "\\" + PricesFileName;
+                return full.EndsWith(expectedSuffix, StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         public static string RenderPricesLua(string region, IList<MarketSnapshot> snapshots, string appVersion)

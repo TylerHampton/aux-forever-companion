@@ -5,15 +5,18 @@ import io
 import json
 import unittest
 import urllib.error
+import urllib.request
 
 from fetch_prices import (
     BlizzardClient,
     MAX_POINTS,
+    _BlizzardSafeRedirectHandler,
     aggregate_auctions,
     compute_market_price,
     compute_weighted_median,
     slugify_house,
     update_history_state,
+    validate_blizzard_url,
 )
 
 
@@ -138,6 +141,47 @@ class FetchPricesTest(unittest.TestCase):
         self.assertEqual(res.data, {"ok": True})
         self.assertEqual(sleeps, [1.0])
         self.assertEqual(calls[-1][1], "Bearer tok2")
+
+    def test_validate_blizzard_url_accepts_official_and_blocks_others(self):
+        good = "https://us.api.blizzard.com/data/wow/auctions/111?namespace=dynamic-forever-us"
+        self.assertEqual(validate_blizzard_url(good), good)
+        self.assertEqual(validate_blizzard_url(good, region="us"), good)
+
+        bad_urls = [
+            "http://us.api.blizzard.com/data/wow/auctions/111",
+            "https://attacker.example/steal",
+            "https://us.api.blizzard.com.attacker.example/data/wow/auctions/111",
+            "https://us.api.blizzard.com@attacker.example/data/wow/auctions/111",
+            "https://us.api.blizzard.com:8443/data/wow/auctions/111",
+        ]
+        for url in bad_urls:
+            with self.assertRaises(ValueError):
+                validate_blizzard_url(url)
+
+        with self.assertRaises(ValueError):
+            validate_blizzard_url("https://eu.api.blizzard.com/data/wow/auctions/111", region="us")
+
+    def test_client_refuses_non_blizzard_url_without_fetching_token(self):
+        calls = []
+
+        def fake_urlopen(req, timeout=60):
+            calls.append(req.full_url)
+            return _FakeResp({"access_token": "should-never-be-fetched"})
+
+        client = BlizzardClient("cid", "csec", urlopen_fn=fake_urlopen)
+        with self.assertRaises(ValueError):
+            client.get_json("https://attacker.example/steal-token")
+        with self.assertRaises(ValueError):
+            client.get_json("https://eu.api.blizzard.com/data/wow/auctions/111", expected_region="us")
+        self.assertEqual(calls, [])
+
+    def test_redirect_handler_blocks_off_host_and_downgrade_redirects(self):
+        handler = _BlizzardSafeRedirectHandler()
+        orig = urllib.request.Request("https://us.api.blizzard.com/data/wow/auctions/111")
+        with self.assertRaises(urllib.error.HTTPError):
+            handler.redirect_request(orig, io.BytesIO(b""), 302, "Found", {}, "https://attacker.example/steal")
+        with self.assertRaises(urllib.error.HTTPError):
+            handler.redirect_request(orig, io.BytesIO(b""), 302, "Found", {}, "http://us.api.blizzard.com/downgrade")
 
 
 if __name__ == "__main__":

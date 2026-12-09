@@ -37,8 +37,25 @@ namespace AuxForeverCompanion.Core
 
         public static string BuildPowerShellHashCommand(string exePath)
         {
-            string name = string.IsNullOrEmpty(exePath) ? ".\\auxForeverCompanion.exe" : "\"" + exePath + "\"";
-            return "Get-FileHash " + name + " -Algorithm SHA256";
+            if (string.IsNullOrEmpty(exePath))
+                return "Get-FileHash -LiteralPath '.\\auxForeverCompanion.exe' -Algorithm SHA256";
+            string escaped = exePath.Replace("'", "''");
+            return "Get-FileHash -LiteralPath '" + escaped + "' -Algorithm SHA256";
+        }
+
+        public static bool IsSafeExternalUrl(string url)
+        {
+            if (string.IsNullOrWhiteSpace(url))
+                return false;
+            Uri uri;
+            if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out uri))
+                return false;
+            if (!string.Equals(uri.Scheme, "https", StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (!uri.IsDefaultPort || !string.IsNullOrEmpty(uri.UserInfo))
+                return false;
+            return string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(uri.Host, "www.virustotal.com", StringComparison.OrdinalIgnoreCase);
         }
     }
 }

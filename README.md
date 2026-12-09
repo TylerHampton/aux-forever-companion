@@ -20,11 +20,11 @@ You should not have to take any developer's word that a desktop app is safe. Thi
 
 Do not trust any app's own claims. Use Windows' built-in tools:
 
-1. **Check the executable hash and GitHub build attestation:** Run `Get-FileHash .\auxForeverCompanion.exe -Algorithm SHA256` in PowerShell and compare it against `SHA256SUMS.txt` on the GitHub Releases page (or look it up on VirusTotal). You can also verify the cryptographic Sigstore build provenance with `gh attestation verify auxForeverCompanion.exe -R TylerHampton/aux-forever-companion`.
+1. **Check the executable hash and GitHub build attestation:** Run `Get-FileHash -LiteralPath '.\auxForeverCompanion.exe' -Algorithm SHA256` in PowerShell and compare it against `SHA256SUMS.txt` on the GitHub Releases page (or look it up on VirusTotal). You can also verify the cryptographic Sigstore build provenance with `gh attestation verify auxForeverCompanion.exe -R TylerHampton/aux-forever-companion`.
 2. **Watch real network, CPU, and disk activity:** Click **Open Windows Resource Monitor** in the app (or run `perfmon.exe /res`), select `auxForeverCompanion.exe`, and inspect the **Network**, **CPU**, and **Disk** tabs directly.
-3. **Inspect what left your PC and what was written:** Click **Inspect last request** to view the exact HTTP `GET` header sent, and **Open prices.lua** to read the generated Lua table in Notepad.
+3. **Inspect what left your PC and what was written:** Click **Inspect last request** to view the outbound HTTP `GET` header summary, and **Open prices.lua** to read the generated Lua table in Notepad.
 
-## Don't want to run any `.exe`? Use the 30-line PowerShell script
+## Don't want to run any `.exe`? Use the plain-text PowerShell script
 
 If you prefer not to run any compiled binary, [`scripts/update-prices.ps1`](scripts/update-prices.ps1) performs the exact same download, integer validation, and `prices.lua` write in plain text you can read in Notepad:
 
