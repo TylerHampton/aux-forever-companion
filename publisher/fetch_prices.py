@@ -60,6 +60,37 @@ KNOWN_HOUSES: Dict[int, Tuple[str, str, str, str]] = {
 }
 
 USER_AGENT = "auxForever-price-publisher/1.0 (+https://github.com/TylerHampton/aux-forever-companion)"
+SEMVER_RE = re.compile(r"^\d{1,4}\.\d{1,4}\.\d{1,4}$")
+
+
+def normalize_app_version(raw: Optional[str]) -> Optional[str]:
+    if not isinstance(raw, str):
+        return None
+    s = raw.strip()
+    if s.startswith(("v", "V")):
+        s = s[1:]
+    if SEMVER_RE.match(s):
+        return s
+    return None
+
+
+def build_manifest_payload(
+    now_ts: int,
+    manifest_regions: Dict[str, Any],
+    app_version: Optional[str] = None,
+    prev_manifest: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    payload: Dict[str, Any] = {
+        "v": SCHEMA_VERSION,
+        "u": now_ts,
+        "regions": manifest_regions,
+    }
+    ver = normalize_app_version(app_version)
+    if not ver and isinstance(prev_manifest, dict):
+        ver = normalize_app_version(prev_manifest.get("app_version"))
+    if ver:
+        payload["app_version"] = ver
+    return payload
 
 
 def compute_market_price(entries: List[Tuple[int, int]]) -> Optional[Tuple[int, int, int]]:
@@ -539,7 +570,12 @@ def ensure_namespace(url: str, namespace: str) -> str:
     return url
 
 
-def publish_all(out_dir: Path, state_dir: Path, regions: Tuple[str, ...] = REGIONS) -> int:
+def publish_all(
+    out_dir: Path,
+    state_dir: Path,
+    regions: Tuple[str, ...] = REGIONS,
+    app_version: Optional[str] = None,
+) -> int:
     client_id = os.environ.get("BLIZZARD_CLIENT_ID", "").strip()
     client_secret = os.environ.get("BLIZZARD_CLIENT_SECRET", "").strip()
     if not client_id or not client_secret:
@@ -703,11 +739,12 @@ def publish_all(out_dir: Path, state_dir: Path, regions: Tuple[str, ...] = REGIO
 
     save_json(
         index_path,
-        {
-            "v": SCHEMA_VERSION,
-            "u": now_ts,
-            "regions": manifest_regions,
-        },
+        build_manifest_payload(
+            now_ts,
+            manifest_regions,
+            app_version=app_version,
+            prev_manifest=prev_index,
+        ),
     )
     print(f"Published manifest ({total_updated} markets refreshed).")
     return 0
@@ -718,7 +755,8 @@ def main(argv: List[str]) -> int:
     state_dir = Path(argv[2]) if len(argv) > 2 else out_dir / "_state"
     regions_env = os.environ.get("PUBLISH_REGIONS", "").strip()
     regions = tuple(r.strip().lower() for r in regions_env.split(",") if r.strip()) if regions_env else REGIONS
-    return publish_all(out_dir, state_dir, regions=regions)
+    app_version = os.environ.get("LATEST_APP_VERSION", "").strip() or None
+    return publish_all(out_dir, state_dir, regions=regions, app_version=app_version)
 
 
 if __name__ == "__main__":

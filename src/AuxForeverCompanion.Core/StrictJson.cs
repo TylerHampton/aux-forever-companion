@@ -21,6 +21,7 @@ namespace AuxForeverCompanion.Core
     {
         public int Version { get; set; }
         public long UpdatedUnix { get; set; }
+        public string LatestAppVersion { get; set; }
         public Dictionary<string, List<ManifestMarket>> Regions { get; set; }
     }
 
@@ -81,6 +82,58 @@ namespace AuxForeverCompanion.Core
             return true;
         }
 
+        public static bool IsSafeSemVer(string value)
+        {
+            if (string.IsNullOrEmpty(value) || value.Length > 15)
+                return false;
+            string[] parts = value.Split('.');
+            if (parts.Length != 3)
+                return false;
+            for (int p = 0; p < 3; p++)
+            {
+                string part = parts[p];
+                if (part.Length == 0 || part.Length > 4)
+                    return false;
+                for (int i = 0; i < part.Length; i++)
+                {
+                    if (part[i] < '0' || part[i] > '9')
+                        return false;
+                }
+            }
+            return true;
+        }
+
+        public static bool TryParseSemVer(string value, out int major, out int minor, out int patch)
+        {
+            major = 0;
+            minor = 0;
+            patch = 0;
+            if (string.IsNullOrWhiteSpace(value))
+                return false;
+            string s = value.Trim();
+            if (s.StartsWith("v", StringComparison.OrdinalIgnoreCase))
+                s = s.Substring(1);
+            if (!IsSafeSemVer(s))
+                return false;
+            string[] parts = s.Split('.');
+            return int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out major) &&
+                   int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out minor) &&
+                   int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out patch);
+        }
+
+        public static bool IsNewerVersion(string currentVersion, string candidateVersion)
+        {
+            int curMaj, curMin, curPat;
+            int candMaj, candMin, candPat;
+            if (!TryParseSemVer(currentVersion, out curMaj, out curMin, out curPat))
+                return false;
+            if (!TryParseSemVer(candidateVersion, out candMaj, out candMin, out candPat))
+                return false;
+            if (candMaj != curMaj) return candMaj > curMaj;
+            if (candMin != curMin) return candMin > curMin;
+            return candPat > curPat;
+        }
+
         public static ManifestData ParseManifest(string json)
         {
             var root = RequireObject(Parse(json), "manifest root");
@@ -130,10 +183,20 @@ namespace AuxForeverCompanion.Core
                 regions[regionEntry.Key] = list;
             }
 
+            string latestAppVersion = null;
+            object rawAppVersion;
+            if (root.TryGetValue("app_version", out rawAppVersion))
+            {
+                string s = rawAppVersion as string;
+                if (IsSafeSemVer(s))
+                    latestAppVersion = s;
+            }
+
             return new ManifestData
             {
                 Version = version,
                 UpdatedUnix = updated,
+                LatestAppVersion = latestAppVersion,
                 Regions = regions
             };
         }

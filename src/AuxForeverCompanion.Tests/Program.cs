@@ -422,6 +422,46 @@ namespace AuxForeverCompanion.Tests
                 }
             });
 
+            Run("StrictJson validates SemVer, compares versions, and parses optional app_version cleanly", () =>
+            {
+                Assert(StrictJson.IsSafeSemVer("1.0.3"), "valid semver accepted");
+                Assert(!StrictJson.IsSafeSemVer("v1.0.3"), "leading v rejected by strict IsSafeSemVer");
+                Assert(!StrictJson.IsSafeSemVer("1.0.3-evil"), "suffix rejected");
+                Assert(!StrictJson.IsSafeSemVer("1.0"), "two-part version rejected");
+                Assert(!StrictJson.IsSafeSemVer(null), "null rejected");
+
+                Assert(StrictJson.IsNewerVersion("1.0.2", "1.0.3"), "patch bump is newer");
+                Assert(StrictJson.IsNewerVersion("1.0.2", "1.0.10"), "numeric patch 10 > 2");
+                Assert(StrictJson.IsNewerVersion("1.0.9", "1.1.0"), "minor bump is newer");
+                Assert(StrictJson.IsNewerVersion("1.9.9", "2.0.0"), "major bump is newer");
+                Assert(!StrictJson.IsNewerVersion("1.0.3", "1.0.3"), "same version not newer");
+                Assert(!StrictJson.IsNewerVersion("1.0.3", "1.0.2"), "older version not newer");
+                Assert(!StrictJson.IsNewerVersion("1.0.3", "bad"), "invalid candidate ignored");
+
+                string withVer = "{\"v\":1,\"u\":1796026500,\"app_version\":\"1.0.4\",\"regions\":{}}";
+                var parsedWith = StrictJson.ParseManifest(withVer);
+                Assert(parsedWith.LatestAppVersion == "1.0.4", "optional app_version parsed");
+
+                string withoutVer = "{\"v\":1,\"u\":1796026500,\"regions\":{}}";
+                var parsedWithout = StrictJson.ParseManifest(withoutVer);
+                Assert(parsedWithout.LatestAppVersion == null, "missing app_version leaves null");
+
+                string badVer = "{\"v\":1,\"u\":1796026500,\"app_version\":\"1.0.4; calc.exe\",\"regions\":{}}";
+                var parsedBad = StrictJson.ParseManifest(badVer);
+                Assert(parsedBad.LatestAppVersion == null, "malformed app_version ignored cleanly without failing sync");
+            });
+
+            Run("SelfVerifier.BuildReleaseTagUrl builds allowlisted release links with fallback", () =>
+            {
+                string tagUrl = SelfVerifier.BuildReleaseTagUrl("1.0.4");
+                Assert(tagUrl == "https://github.com/TylerHampton/aux-forever-companion/releases/tag/v1.0.4", "exact tag url");
+                Assert(SelfVerifier.IsSafeExternalUrl(tagUrl), "tag url passes external allowlist");
+
+                string fallback = SelfVerifier.BuildReleaseTagUrl("bad/../../url");
+                Assert(fallback == SelfVerifier.ReleasesUrl, "unsafe version falls back to releases page");
+                Assert(SelfVerifier.IsSafeExternalUrl(fallback), "fallback url passes allowlist");
+            });
+
             Console.WriteLine("Done: " + _passed + " passed, " + _failed + " failed.");
             return _failed == 0 ? 0 : 1;
         }
