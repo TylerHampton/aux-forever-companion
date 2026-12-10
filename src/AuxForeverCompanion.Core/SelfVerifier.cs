@@ -43,6 +43,13 @@ namespace AuxForeverCompanion.Core
             return "Get-FileHash -LiteralPath '" + escaped + "' -Algorithm SHA256";
         }
 
+        public static string BuildReleaseTagUrl(string version)
+        {
+            if (StrictJson.IsSafeSemVer(version))
+                return RepoUrl + "/releases/tag/v" + version;
+            return ReleasesUrl;
+        }
+
         public static bool IsSafeExternalUrl(string url)
         {
             if (string.IsNullOrWhiteSpace(url))

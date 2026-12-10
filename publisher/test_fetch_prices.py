@@ -7,6 +7,7 @@ import unittest
 import urllib.error
 import urllib.request
 
+import fetch_prices
 from fetch_prices import (
     BlizzardClient,
     MAX_POINTS,
@@ -182,6 +183,24 @@ class FetchPricesTest(unittest.TestCase):
             handler.redirect_request(orig, io.BytesIO(b""), 302, "Found", {}, "https://attacker.example/steal")
         with self.assertRaises(urllib.error.HTTPError):
             handler.redirect_request(orig, io.BytesIO(b""), 302, "Found", {}, "http://us.api.blizzard.com/downgrade")
+
+    def test_manifest_app_version_helpers(self):
+        self.assertEqual(fetch_prices.normalize_app_version("1.0.3"), "1.0.3")
+        self.assertEqual(fetch_prices.normalize_app_version(" v1.0.10 "), "1.0.10")
+        self.assertIsNone(fetch_prices.normalize_app_version(""))
+        self.assertIsNone(fetch_prices.normalize_app_version("1.0"))
+        self.assertIsNone(fetch_prices.normalize_app_version("1.0.3-beta"))
+        self.assertIsNone(fetch_prices.normalize_app_version(None))
+
+        payload = fetch_prices.build_manifest_payload(1796026500, {"us": {}}, app_version="v1.0.3")
+        self.assertEqual(payload["app_version"], "1.0.3")
+        self.assertEqual(payload["v"], 1)
+
+        # Fallback preserves valid previous app_version when env is unset, while rejecting unsafe values.
+        preserved = fetch_prices.build_manifest_payload(1796026500, {}, app_version="", prev_manifest={"app_version": "1.0.2"})
+        self.assertEqual(preserved["app_version"], "1.0.2")
+        bad_prev = fetch_prices.build_manifest_payload(1796026500, {}, app_version="bad", prev_manifest={"app_version": "evil/1"})
+        self.assertNotIn("app_version", bad_prev)
 
 
 if __name__ == "__main__":

@@ -46,6 +46,8 @@ namespace AuxForeverCompanion.App
         private bool _disposed;
         private bool _isSyncing;
         private bool _forceQuit;
+        private string _availableUpdateVersion;
+        private DateTime _lastManifestFetchUtc = DateTime.MinValue;
 
         private DateTime _lastCpuSampleTime = DateTime.UtcNow;
         private TimeSpan _lastCpuTotalTime = TimeSpan.Zero;
@@ -618,13 +620,30 @@ namespace AuxForeverCompanion.App
             try
             {
                 _manifest = await _engine.FetchManifestAsync(_config);
+                _lastManifestFetchUtc = DateTime.UtcNow;
                 RenderMarketChips();
                 RefreshLastSyncSummaries();
+                RefreshUpdateIndicator();
                 RefreshLogBox();
             }
             catch
             {
                 // Manifest may not exist yet before the first hourly publisher run; default market list remains usable.
+            }
+        }
+
+        private void RefreshUpdateIndicator()
+        {
+            if (_manifest != null && StrictJson.IsNewerVersion(App.AppVersion, _manifest.LatestAppVersion))
+            {
+                _availableUpdateVersion = _manifest.LatestAppVersion;
+                UpdateAvailableButton.Content = "Update v" + _availableUpdateVersion;
+                UpdateAvailableButton.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                _availableUpdateVersion = null;
+                UpdateAvailableButton.Visibility = Visibility.Collapsed;
             }
         }
 
@@ -670,7 +689,7 @@ namespace AuxForeverCompanion.App
                     StatusSubtitle.Text = outcome.ErrorMessage ?? "Check your internet connection and WoW folder.";
                 }
 
-                if (_manifest == null && outcome.Success)
+                if (outcome.Success && (_manifest == null || (DateTime.UtcNow - _lastManifestFetchUtc) >= TimeSpan.FromMinutes(55)))
                     await LoadManifestQuietlyAsync();
 
                 RefreshLastSyncSummaries();
@@ -873,6 +892,25 @@ namespace AuxForeverCompanion.App
             {
                 Owner = this
             };
+            dlg.ShowDialog();
+        }
+
+        private void UpdateAvailable_Click(object sender, RoutedEventArgs e)
+        {
+            string latest = _availableUpdateVersion;
+            if (string.IsNullOrEmpty(latest))
+                return;
+
+            string body = "Installed version: v" + App.AppVersion + "\nLatest release:    v" + latest;
+            var dlg = new InfoDialog(
+                "Update Available (Optional)",
+                "A newer release of auxForever Companion is posted on GitHub Releases. Updating is always optional: this app never downloads or runs updates automatically, and your current version keeps syncing prices.",
+                body,
+                "Verify the SHA-256 checksum on the release page if you decide to replace your executable.")
+            {
+                Owner = this
+            };
+            dlg.AddActionButton("Open GitHub Releases", () => OpenUrl(SelfVerifier.BuildReleaseTagUrl(latest)), accent: true);
             dlg.ShowDialog();
         }
 

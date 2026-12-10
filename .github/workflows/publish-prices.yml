@@ -41,7 +41,11 @@ jobs:
           BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
           BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
           PUBLISH_REGIONS: ${{ github.event.inputs.regions }}
-        run: python3 publisher/fetch_prices.py dist/data dist/data/_state
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          LATEST_APP_VERSION=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // ""' 2>/dev/null || true)
+          export LATEST_APP_VERSION
+          python3 publisher/fetch_prices.py dist/data dist/data/_state
 
       - name: Publish single-commit orphan data branch (keeps git history tiny)
         env:
