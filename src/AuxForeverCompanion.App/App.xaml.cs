@@ -8,7 +8,7 @@ namespace AuxForeverCompanion.App
 {
     public partial class App : Application
     {
-        public const string AppVersion = "1.0.3";
+        public const string AppVersion = "1.0.4";
         private const string SingleInstanceMutexName = @"Local\auxForeverCompanion_GUI_v1";
         private const string ShowWindowEventName = @"Local\auxForeverCompanion_ShowWindow_v1";
 

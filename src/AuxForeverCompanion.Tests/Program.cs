@@ -460,6 +460,10 @@ namespace AuxForeverCompanion.Tests
                 string fallback = SelfVerifier.BuildReleaseTagUrl("bad/../../url");
                 Assert(fallback == SelfVerifier.ReleasesUrl, "unsafe version falls back to releases page");
                 Assert(SelfVerifier.IsSafeExternalUrl(fallback), "fallback url passes allowlist");
+
+                Assert(StrictJson.IsNewerVersion("1.0.4", "1.0.5"), "1.0.5 is newer than 1.0.4");
+                Assert(!StrictJson.IsNewerVersion("1.0.4", "1.0.4"), "same 1.0.4 version not newer");
+                Assert(!StrictJson.IsNewerVersion("1.0.4", "1.0.3"), "1.0.3 not newer than 1.0.4");
             });
 
             Console.WriteLine("Done: " + _passed + " passed, " + _failed + " failed.");

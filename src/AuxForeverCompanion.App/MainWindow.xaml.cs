@@ -901,7 +901,10 @@ namespace AuxForeverCompanion.App
             if (string.IsNullOrEmpty(latest))
                 return;
 
-            string body = "Installed version: v" + App.AppVersion + "\nLatest release:    v" + latest;
+            string body = "Installed version: v" + App.AppVersion
+                + "\nLatest release:    v" + latest
+                + "\n\nWindows keeps auxForeverCompanion.exe locked while it runs in the System Tray.\n"
+                + "Choose \"Open GitHub Releases & Quit\" to exit the tray app so you can drop the new exe straight in.";
             var dlg = new InfoDialog(
                 "Update Available (Optional)",
                 "A newer release of auxForever Companion is posted on GitHub Releases. Updating is always optional: this app never downloads or runs updates automatically, and your current version keeps syncing prices.",
@@ -910,7 +913,14 @@ namespace AuxForeverCompanion.App
             {
                 Owner = this
             };
-            dlg.AddActionButton("Open GitHub Releases", () => OpenUrl(SelfVerifier.BuildReleaseTagUrl(latest)), accent: true);
+            dlg.AddActionButton("Open GitHub Releases & Quit", () =>
+            {
+                OpenUrl(SelfVerifier.BuildReleaseTagUrl(latest));
+                dlg.Close();
+                _forceQuit = true;
+                Application.Current.Shutdown();
+            }, accent: true);
+            dlg.AddActionButton("Open GitHub Releases", () => OpenUrl(SelfVerifier.BuildReleaseTagUrl(latest)), accent: false);
             dlg.ShowDialog();
         }
 
